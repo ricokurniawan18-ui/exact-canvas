@@ -267,6 +267,9 @@ const KAMUS_LABEL_INGGRIS = {
   'grafit (lapisan heksagonal)': 'graphite (hexagonal layers)', 'intan (struktur tetrahedral)': 'diamond (tetrahedral structure)',
   'tampak atas': 'plan', 'tampak depan': 'front elevation', 'tampak samping': 'side elevation', 'sebelum': 'before', 'sesudah': 'after',
   'sel hewan': 'animal cell', 'sel tumbuhan': 'plant cell', 'membran sel': 'cell membrane', 'mitokondria': 'mitochondria', 'ribosom': 'ribosome',
+  'kloroplas': 'chloroplast', 'dinding sel': 'cell wall', 'sitoplasma': 'cytoplasm', 'nukleoid': 'nucleoid', 'flagel': 'flagellum',
+  'inti sel': 'nucleus', 'rambut akar': 'root hair', 'dendrit': 'dendrites', 'badan sel': 'cell body', 'akson': 'axon',
+  'selubung mielin': 'myelin sheath', 'ujung saraf': 'nerve endings', 'tanah': 'soil', 'cahaya': 'light',
   'retikulum endoplasma': 'endoplasmic reticulum', 'vakuola': 'vacuole', 'hewan': 'animals', 'tumbuhan': 'plants', 'pengurai': 'decomposers',
   'nitrat di tanah': 'nitrates in soil', 'senyawa amonium': 'ammonium compounds', 'mulut': 'mouth', 'kerongkongan': 'oesophagus',
   'lambung': 'stomach', 'usus besar': 'large intestine', 'usus halus': 'small intestine', 'sistem pencernaan manusia': 'human digestive system',
@@ -5313,9 +5316,18 @@ function renderForceDiagramSVG(cfg) {
   // yang benar-benar tergambar: kanvas tetap 340x300 yang lama sebagian
   // besar kosong, sehingga gambar tercetak kecil di tengah ruang putih.
   const titik = String(cfg.bentuk || '').toLowerCase() === 'titik';
-  const boxSize = titik ? 0 : 64;
+  // objek=@duck (atau @car:Car): benda digambar sebagai ilustrasi ikon, bukan
+  // kotak — bentuk soal ujian "panah gaya pada gambar bebek/kapal/mobil".
+  // pangkal=tengah: panah keluar dari tengah gambar; air=ya: garis air
+  // (benda terapung, air=0.3 = bagian yang tercelup); cermin=ya: dibalik.
+  const ikonM = !titik && /^\s*@/.test(String(cfg.objek || '')) ? String(cfg.objek).trim().slice(1).split(':') : null;
+  const ikonNama = ikonM ? ikonM[0].trim() : '';
+  const ikonLabel = ikonM && ikonM[1] ? ikonM[1].trim() : '';
+  const ikonS = ikonM ? numOrDefault(cfg.ukuranobjek, 110) : 0;
+  const ikonW = ikonM && IKON_RASIO[kunciIkon(ikonNama)] ? ikonS * IKON_RASIO[kunciIkon(ikonNama)] : ikonS;
+  const boxSize = titik ? 0 : (ikonM ? ikonS * 0.82 : 64);
   const cx = 0, cy = 0;
-  const objek = cfg.objek || (titik ? 'O' : 'Benda');
+  const objek = ikonM ? ikonLabel : (cfg.objek || (titik ? 'O' : 'Benda'));
   const forces = parseForceList(cfg.gaya);
   // sudutBidang: memiringkan garis permukaan untuk bidang miring — bentuk
   // soal Hukum Newton yang sangat umum dan tidak bisa diwakili lantai datar.
@@ -5353,7 +5365,7 @@ function renderForceDiagramSVG(cfg) {
     // Kotak ikut miring (diputar sebesar sudut bidang) dan duduk di atas permukaan: garis permukaan
     // melalui titik di bawah pusat kotak, tegak lurus permukaan, sejauh setengah sisi kotak + celah.
     // Bidang datar tetap memakai celah 14 px seperti semula.
-    const jarak = boxSize / 2 + (inclineDeg ? 2 : 14);
+    const jarak = ikonM ? ikonS / 2 + 1 : boxSize / 2 + (inclineDeg ? 2 : 14);
     const csx = cx + Math.sin(rad) * jarak, csy = cy + Math.cos(rad) * jarak;
     const x1 = csx - Math.cos(rad) * halfLen, y1 = csy + Math.sin(rad) * halfLen;
     const x2 = csx + Math.cos(rad) * halfLen, y2 = csy - Math.sin(rad) * halfLen;
@@ -5372,7 +5384,31 @@ function renderForceDiagramSVG(cfg) {
   }
 
   const radBidang = (inclineDeg * Math.PI) / 180;
-  if (!titik) {
+  if (ikonM) {
+    const flip = /^(ya|true|1)$/i.test(String(cfg.cermin || ''));
+    const k = kunciIkon(ikonNama);
+    const vb = IKON_VIEWBOX[k] || '0 0 36 36';
+    const isiIkon = k ? IKON_SVG[k] : '';
+    const gx = cx - ikonW / 2, gy = cy - ikonS / 2;
+    const tr = flip ? ` transform="translate(${(2 * cx).toFixed(1)},0) scale(-1,1)"` : '';
+    parts.push(k ? `<g${tr}><svg x="${gx.toFixed(1)}" y="${gy.toFixed(1)}" width="${ikonW.toFixed(1)}" height="${ikonS}" viewBox="${vb}" preserveAspectRatio="xMidYMid meet">${isiIkon}</svg></g>` : ikonSVG(ikonNama, gx, gy, ikonS));
+    cover(gx, gy, gx + ikonW, gy + ikonS);
+    const airV = String(cfg.air || '').trim();
+    if (airV && !/^(tidak|no|0)$/i.test(airV)) {
+      const frac = /^(ya|true)$/i.test(airV) ? 0.3 : Math.min(0.9, Math.max(0.05, parseFloat(airV.replace(',', '.')) || 0.3));
+      const yAir = gy + ikonS * (1 - frac);
+      const xa = gx - 60, xb = gx + ikonW + 60;
+      let d = `M${xa.toFixed(1)} ${yAir.toFixed(1)}`;
+      for (let x = xa; x < xb; x += 16) d += ` q4 -4 8 0 q4 4 8 0`;
+      parts.push(`<rect x="${xa.toFixed(1)}" y="${yAir.toFixed(1)}" width="${(xb - xa).toFixed(1)}" height="${(gy + ikonS + 18 - yAir).toFixed(1)}" fill="#9cc7e8" fill-opacity="0.45"/>`);
+      parts.push(`<path d="${d}" fill="none" stroke="#2f6d9e" stroke-width="1.3"/>`);
+      cover(xa, yAir - 5, xb, gy + ikonS + 18);
+    }
+    if (objek) {
+      parts.push(`<text x="${cx.toFixed(1)}" y="${(gy + ikonS + 16).toFixed(1)}" text-anchor="middle" font-size="${GAYA.teks}" fill="${GAYA.hitam}">${escText(objek)}</text>`);
+      cover(cx - textW(objek) / 2, gy + ikonS, cx + textW(objek) / 2, gy + ikonS + 20);
+    }
+  } else if (!titik) {
     // pada bidang miring kotak diputar mengikuti permukaan (berlawanan jarum jam sebesar sudut bidang)
     const rot = inclineDeg ? ` transform="rotate(${(-inclineDeg).toFixed(1)} ${cx} ${cy})"` : '';
     parts.push(`<g${rot}><rect x="${(cx - boxSize / 2).toFixed(1)}" y="${(cy - boxSize / 2).toFixed(1)}" width="${boxSize}" height="${boxSize}" fill="${GAYA.putih}" stroke="${GAYA.hitam}" stroke-width="${GAYA.garis}"/>`
@@ -5415,10 +5451,13 @@ function renderForceDiagramSVG(cfg) {
       const len = maxMag > 0 && isFinite(f.magnitude) ? 45 + 65 * (Math.abs(f.magnitude) / maxMag) : 70;
       // panah keluar dari TEPI kotak (kotak yang miring: arah gaya diubah ke kerangka kotak, lalu jarak ke sisinya)
       const lokalX = dirx * Math.cos(radBidang) - diry * Math.sin(radBidang), lokalY = dirx * Math.sin(radBidang) + diry * Math.cos(radBidang);
-      const startR = titik ? 0 : (boxSize / 2) / Math.max(Math.abs(lokalX), Math.abs(lokalY), 1e-6) + 3;
+      const startR = titik || (ikonM && String(cfg.pangkal || '').toLowerCase() === 'tengah') ? 0
+        : ikonM ? Math.min((ikonW * 0.46) / Math.max(Math.abs(dirx), 1e-6), (ikonS * 0.42) / Math.max(Math.abs(diry), 1e-6)) + 3
+        : (boxSize / 2) / Math.max(Math.abs(lokalX), Math.abs(lokalY), 1e-6) + 3;
       const x1 = cx + dirx * startR + ox, y1 = cy + diry * startR + oy;
       const x2 = x1 + dirx * len, y2 = y1 + diry * len;
-      parts.push(arrowSVG(x1, y1, x2, y2, { strokeWidth: GAYA.garis }));
+      if (ikonM) parts.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x2 - dirx * 8).toFixed(1)}" y2="${(y2 - diry * 8).toFixed(1)}" stroke="#ffffff" stroke-width="${(GAYA.garis + 3.5).toFixed(1)}" stroke-linecap="round"/>`);
+      parts.push(arrowSVG(x1, y1, x2, y2, { strokeWidth: ikonM ? GAYA.garis + 1 : GAYA.garis }));
       cover(x1, y1, x2, y2);
 
       // Sudut gaya digambar sebagai busur + nilainya (kecuali gaya yang searah
@@ -5452,7 +5491,10 @@ function renderForceDiagramSVG(cfg) {
       // N hanya untuk besar yang berupa angka ("20", "10\sqrt{3}", "?"); yang
       // sudah bersatuan ("10 m/s", "8 m/s²", "20 N") dibiarkan apa adanya.
       const magTxt = f.teks && !sembunyiN ? ` = ${f.teks}${/[\d?)}]\s*$/.test(String(f.teks)) ? ' N' : ''}` : '';
-      const label = `${f.label}${magTxt}`;
+      // labelgaya=besar: panah hanya diberi besarnya ("2000 N"), gaya naskah ujian
+      // yang menyebut jenis gayanya di kalimat soal.
+      const label = /^besar$/i.test(String(cfg.labelgaya || '')) && f.teks
+        ? `${f.teks}${/[\d?)}]\s*$/.test(String(f.teks)) ? ' N' : ''}` : `${f.label}${magTxt}`;
       const vertical = Math.abs(dirx) < 0.3;
       let lx, ly, anchor;
       if (vertical && n > 1) {
@@ -6782,6 +6824,10 @@ function cellLeader(x1, y1, x2, y2) {
 }
 
 function renderCellSVG(cfg) {
+  const khusus = String(cfg.tipe || '').toLowerCase().replace(/[\s_-]/g, '');
+  if (/^(bakteri|bacteria|bacterium|prokariota)$/.test(khusus)) return renderSelKhususSVG(cfg, 'bakteri');
+  if (/^(akarrambut|rambutakar|roothair)$/.test(khusus)) return renderSelKhususSVG(cfg, 'akarrambut');
+  if (/^(neuron|saraf|selsaraf|nerve)$/.test(khusus)) return renderSelKhususSVG(cfg, 'neuron');
   const tipe = String(cfg.tipe || 'hewan').toLowerCase() === 'tumbuhan' ? 'tumbuhan' : 'hewan';
   const showLabel = String(cfg.label || 'ya').toLowerCase() !== 'tidak';
   const width = 420, height = 320;
@@ -6853,6 +6899,114 @@ function renderCellSVG(cfg) {
 
   svg += '</svg>';
   return svg;
+}
+
+// Sel bakteri, sel rambut akar, dan neuron: garis hitam gaya buku Cambridge,
+// nama bagian bergaris penunjuk (kosong=2,4 / label=tidak memakai huruf P, Q, …).
+function jalurTitik(pts, tutup) {
+  return pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ') + (tutup ? ' Z' : '');
+}
+function renderSelKhususSVG(cfg, tipe) {
+  const b = kotakBatas();
+  let isi = '';
+  let bagian = [];
+  const garis = (d, o) => `<path d="${d}" fill="${(o && o.isi) || 'none'}" stroke="${GAYA.hitam}" stroke-width="${(o && o.tebal) || 1.3}"${o && o.putus ? ' stroke-dasharray="4 3"' : ''}/>`;
+  if (tipe === 'bakteri') {
+    isi += `<rect x="0" y="0" width="200" height="70" rx="35" fill="#f2f2f2" stroke="${GAYA.hitam}" stroke-width="2.4"/>`;
+    isi += `<rect x="6" y="6" width="188" height="58" rx="29" fill="${GAYA.putih}" stroke="${GAYA.hitam}" stroke-width="1"/>`;
+    const nuk = [];
+    for (let i = 0; i <= 60; i++) {
+      const a = (2 * Math.PI * i) / 60, r = 1 + 0.32 * Math.sin(5 * a);
+      nuk.push([100 + 44 * r * Math.cos(a), 36 + 13 * r * Math.sin(a)]);
+    }
+    isi += garis(jalurTitik(nuk, true), { tebal: 1.2 });
+    [[24, 22], [30, 48], [44, 34], [56, 18], [60, 54], [140, 18], [150, 52], [166, 30], [176, 46], [92, 12], [110, 60], [128, 58], [76, 58], [86, 14]]
+      .forEach(([x, y]) => { isi += `<circle cx="${x}" cy="${y}" r="2.3" fill="${GAYA.hitam}"/>`; });
+    const fl = [];
+    for (let i = 0; i <= 28; i++) fl.push([200 + i * 2.6, 35 + 7 * Math.sin(i * 0.55)]);
+    isi += garis(jalurTitik(fl), { tebal: 1.4 });
+    b.titik(0, 0); b.titik(274, 70);
+    bagian = [
+      { n: 'dinding sel', a: [14, 12], t: [-14, 4], anchor: 'end' },
+      { n: 'ribosom', a: [30, 48], t: [-14, 34], anchor: 'end' },
+      { n: 'membran sel', a: [8, 50], t: [-14, 64], anchor: 'end' },
+      { n: 'flagel', a: [240, 32], t: [290, 2] },
+      { n: 'nukleoid', a: [128, 44], t: [290, 82] },
+      { n: 'sitoplasma', a: [168, 58], t: [290, 62] },
+    ];
+  } else if (tipe === 'akarrambut') {
+    const luar = 'M0 0 H90 V30 H244 A9 9 0 0 1 244 48 H90 V80 H0 Z';
+    const dalam = 'M5 5 H85 V35 H244 A4 4 0 0 1 244 43 H85 V75 H5 Z';
+    isi += garis(luar, { tebal: 2.4, isi: '#f2f2f2' });
+    isi += garis(dalam, { tebal: 1, isi: GAYA.putih });
+    isi += `<ellipse cx="45" cy="40" rx="30" ry="26" fill="#e6e6e6" stroke="${GAYA.hitam}" stroke-width="1"/>`;
+    isi += `<ellipse cx="205" cy="39" rx="7" ry="4" fill="#9a9a9a" stroke="${GAYA.hitam}" stroke-width="1"/>`;
+    b.titik(0, 0); b.titik(253, 80);
+    bagian = [
+      { n: 'dinding sel', a: [0, 12], t: [-14, 8], anchor: 'end' },
+      { n: 'membran sel', a: [5, 62], t: [-14, 66], anchor: 'end' },
+      { n: 'vakuola', a: [45, 40], t: [-14, 38], anchor: 'end' },
+      { n: 'inti sel', a: [205, 39], t: [205, -12], anchor: 'middle' },
+      { n: 'sitoplasma', a: [140, 40], t: [140, -12], anchor: 'middle' },
+      { n: 'rambut akar', a: [230, 48], t: [262, 74] },
+    ];
+  } else {
+    isi += `<ellipse cx="40" cy="50" rx="22" ry="18" fill="#f2f2f2" stroke="${GAYA.hitam}" stroke-width="1.8"/>`;
+    isi += `<circle cx="40" cy="50" r="7" fill="#9a9a9a" stroke="${GAYA.hitam}" stroke-width="1"/>`;
+    [100, 145, 190, 235, 60, 280].forEach((d) => {
+      const r = (d * Math.PI) / 180;
+      const x0 = 40 + 21 * Math.cos(r), y0 = 50 - 17 * Math.sin(r), x1 = 40 + 44 * Math.cos(r), y1 = 50 - 38 * Math.sin(r);
+      isi += gFis(x0, y0, x1, y1, { tebal: 1.4 });
+      [-32, 32].forEach((dd) => { const r2 = ((d + dd) * Math.PI) / 180; isi += gFis(x1, y1, x1 + 14 * Math.cos(r2), y1 - 14 * Math.sin(r2), { tebal: 1.1 }); });
+      b.titik(x1 + 14 * Math.cos(r), y1 - 14 * Math.sin(r));
+    });
+    isi += gFis(62, 47, 300, 47, { tebal: 1.3 }) + gFis(62, 53, 300, 53, { tebal: 1.3 });
+    for (let i = 0; i < 6; i++) isi += `<rect x="${75 + i * 36}" y="42" width="24" height="16" rx="6" fill="#dcdcdc" stroke="${GAYA.hitam}" stroke-width="1.1"/>`;
+    [40, 15, -15, -40].forEach((d) => {
+      const r = (d * Math.PI) / 180, x = 300 + 18 * Math.cos(r), y = 50 - 18 * Math.sin(r);
+      isi += gFis(300, 50, x, y, { tebal: 1.2 }) + `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="${GAYA.hitam}"/>`;
+      b.titik(x + 3, y);
+    });
+    b.titik(0, 0); b.titik(322, 100);
+    bagian = [
+      { n: 'dendrit', a: [14, 30], t: [-10, 6], anchor: 'end' },
+      { n: 'badan sel', a: [28, 64], t: [-10, 96], anchor: 'end' },
+      { n: 'inti sel', a: [40, 50], t: [64, 100] },
+      { n: 'akson', a: [102, 50], t: [118, 100] },
+      { n: 'selubung mielin', a: [159, 43], t: [170, 8] },
+      { n: 'ujung saraf', a: [314, 38], t: [300, 100] },
+    ];
+  }
+  isi += labelBagianBio(b, bagian, himpunanKosong(cfg, bagian.length));
+  return bungkusGambarSVG(isi, b, false);
+}
+
+// Fototropisme: kecambah dalam kotak membengkok ke arah cahaya dari samping.
+function renderFototropismeSVG(cfg) {
+  const b = kotakBatas();
+  let isi = '';
+  const kotak = !tidakFis(cfg.kotak);
+  if (kotak) isi += `<path d="M200 70 V140 H0 V0 H200" fill="none" stroke="${GAYA.hitam}" stroke-width="2"/>`;
+  isi += `<path d="M30 140 H170 L160 172 H40 Z" fill="#ededed" stroke="${GAYA.hitam}" stroke-width="1.6"/>`;
+  isi += teksFis(b, 100, 162, 'tanah', 'middle', { size: GAYA.teksKecil });
+  const n = Math.max(1, Math.min(5, Math.round(numOrDefault(cfg.jumlah, 3))));
+  for (let k = 0; k < n; k++) {
+    const x0 = n === 1 ? 100 : 40 + (k * 100) / (n - 1);
+    const pts = [];
+    for (let i = 0; i <= 10; i++) pts.push([x0 + 0.55 * i * i, 140 - 9 * i]);
+    isi += `<path d="${jalurTitik(pts)}" fill="none" stroke="${GAYA.hitam}" stroke-width="1.6"/>`;
+    const [tx, ty] = pts[pts.length - 1];
+    isi += `<ellipse cx="${(tx - 7).toFixed(1)}" cy="${(ty - 3).toFixed(1)}" rx="8" ry="3.4" fill="#cfcfcf" stroke="${GAYA.hitam}" stroke-width="1" transform="rotate(-25 ${(tx - 7).toFixed(1)} ${(ty - 3).toFixed(1)})"/>`;
+    isi += `<ellipse cx="${(tx + 7).toFixed(1)}" cy="${(ty + 1).toFixed(1)}" rx="8" ry="3.4" fill="#cfcfcf" stroke="${GAYA.hitam}" stroke-width="1" transform="rotate(20 ${(tx + 7).toFixed(1)} ${(ty + 1).toFixed(1)})"/>`;
+  }
+  isi += `<circle cx="270" cy="45" r="11" fill="#f5f5f5" stroke="${GAYA.hitam}" stroke-width="1.6"/>`;
+  [150, 180, 210].forEach((d) => {
+    const r = (d * Math.PI) / 180;
+    isi += arrowSVG(270 + 15 * Math.cos(r), 45 - 15 * Math.sin(r), 270 + 40 * Math.cos(r), 45 - 40 * Math.sin(r), { headLen: 6, strokeWidth: 1.3 });
+  });
+  isi += teksFis(b, 270, 24, 'cahaya', 'middle', { size: GAYA.teksKecil });
+  b.titik(0, 0); b.titik(284, 172);
+  return bungkusGambarSVG(isi, b, false);
 }
 
 // Struktur bunga: mahkota (kelopak bunga, whorl luar berwarna) mengelilingi
@@ -12852,6 +13006,7 @@ const DIAGRAM_TYPE_ALIASES = {
   bentukmolekul: 'bentukmolekul', vsepr: 'bentukmolekul', molekul: 'bentukmolekul',
   tingkatenergi: 'tingkatenergi', energilevel: 'tingkatenergi', diagramenergi: 'tingkatenergi',
   sel: 'sel', selhewan: 'sel', seltumbuhan: 'sel',
+  fototropisme: 'fototropisme', phototropism: 'fototropisme',
   bunga: 'bunga',
   daurhidup: 'daurhidup', metamorfosis: 'daurhidup',
   peredarandarah: 'peredarandarah', sirkulasidarah: 'peredarandarah',
@@ -16850,12 +17005,15 @@ function renderLuasArsirSVG(cfg) {
       defs += `<clipPath id="${cid}"><path d="${jalur(u, true)}"/></clipPath>`;
       tubuh = `<g clip-path="url(#${cid})">${tubuh}</g>`;
     });
-    if (sk.negatif.length) {
-      const mid = `${id}m${si}`;
-      defs += `<mask id="${mid}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4000" height="4000"><rect x="-2000" y="-2000" width="4000" height="4000" fill="#ffffff"/>`
-        + sk.negatif.map((u) => `<path d="${jalur(u, true)}" fill="#000000"/>`).join('') + '</mask>';
-      tubuh = `<g mask="url(#${mid})">${tubuh}</g>`;
-    }
+    // Pengurangan = potongan "di luar unsur": kotak raksasa + unsur dengan
+    // clip-rule evenodd, satu lapis per unsur. Dulu memakai <mask>; Chrome
+    // mencetaknya jadi soft mask yang di Preview Mac tampil terpotong tegak
+    // di tempat acak (arsiran hilang separuh). Clip path tetap vektor biasa.
+    sk.negatif.forEach((u, j) => {
+      const nid = `${id}n${si}_${j}`;
+      defs += `<clipPath id="${nid}"><path clip-rule="evenodd" d="M-2000 -2000 H2000 V2000 H-2000 Z ${jalur(u, true)}"/></clipPath>`;
+      tubuh = `<g clip-path="url(#${nid})">${tubuh}</g>`;
+    });
     isi += tubuh;
   });
   putusU.forEach((u) => { isi += `<path d="${jalur(u, false)}" fill="none" stroke="${GAYA.hitam}" stroke-width="1" stroke-dasharray="${GAYA.putus}"/>`; });
@@ -17689,6 +17847,21 @@ const kunciIkon = (nama) => {
 
 // Satu ikon persegi s x s dengan pojok kiri-atas (x, y); nama tak dikenal
 // jadi kotak putus-putus bertanda "?" supaya kelihatan saat diperiksa.
+// Ilustrasi tambahan untuk soal gaya (siluet gaya naskah ujian), bukan dari
+// Twemoji: penerjun berparasut dan penerjun bebas (tengkurap, tampak samping).
+IKON_SVG.parachutist = '<path d="M3 13 Q18 -3 33 13 Q29.5 10.5 26 13 Q22 10 18 13 Q14 10 10 13 Q6.5 10.5 3 13Z" fill="#9aa0a6" stroke="#222" stroke-width="0.9"/>'
+  + '<path d="M3 13 L17 24 M10 13 L17.5 24 M26 13 L18.5 24 M33 13 L19 24" stroke="#222" stroke-width="0.5" fill="none"/>'
+  + '<circle cx="18" cy="22.4" r="1.7" fill="#555"/>'
+  + '<path d="M18 24 L18 30.5 M18 30.5 L16.4 35 M18 30.5 L19.6 35 M18 25.3 L16.2 23.6 M18 25.3 L19.8 23.6" stroke="#555" stroke-width="1.5" stroke-linecap="round" fill="none"/>';
+IKON_SVG.skydiver = '<circle cx="7" cy="17" r="2.6" fill="#8d939a"/>'
+  + '<path d="M10 18 L22 18.5" stroke="#8d939a" stroke-width="4.4" stroke-linecap="round" fill="none"/>'
+  + '<path d="M11.5 17.5 L8 11.5 L4.5 9.5 M12.5 19 L9.5 24 L5 25.5 M21.5 18 L26 13.5 L31 12.5 M21.5 19 L27 22 L32 20" stroke="#8d939a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>';
+IKON_ALIAS.penerjun = 'parachutist'; IKON_ALIAS.parasut = 'parachutist'; IKON_ALIAS.parachute = 'parachutist';
+IKON_ALIAS.penerjunbebas = 'skydiver';
+// Ikon yang tidak bujur sangkar saat dipakai sebagai benda di tag gaya.
+const IKON_RASIO = { skydiver: 1.6 };
+const IKON_VIEWBOX = { skydiver: '0 6 36 22' };
+
 function ikonSVG(nama, x, y, s) {
   const k = kunciIkon(nama);
   if (!k) {
@@ -18625,6 +18798,7 @@ function renderDiagramTag(rawTagContent, depth) {
     else if (type === 'bentukmolekul') svg = renderMoleculeShapeSVG(params);
     else if (type === 'tingkatenergi') svg = renderEnergyLevelSVG(params);
     else if (type === 'sel') svg = renderCellSVG(params);
+    else if (type === 'fototropisme') svg = renderFototropismeSVG(params);
     else if (type === 'bunga') svg = renderFlowerSVG(params);
     else if (type === 'daurhidup') svg = renderLifeCycleSVG(params);
     else if (type === 'peredarandarah') svg = renderCirculationSVG(params);
