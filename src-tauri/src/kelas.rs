@@ -210,7 +210,10 @@ pub async fn api_saya(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q):
             .ok()
             .map(|v| v != "false")
             .unwrap_or(true);
+        let (proktor, kunci_kanvas, _) = status_proktor(&c, &murid);
         Ok((json!({
+            "proktor": proktor,
+            "kunciKanvas": kunci_kanvas,
             "grup": grup.map(|(id, nama, target)| json!({ "id": id, "nama": nama, "target": target })),
             "tanya": tanya.map(|(id, status, dibuat, teks)| json!({ "id": id, "status": status, "dibuat": dibuat, "teks": teks, "urutan": urutan.map(|u| u + 1) })),
             "boleh": boleh,
@@ -370,7 +373,8 @@ pub fn kanvas_pribadi_terkini(murid: &str) -> Option<String> {
 /// (boleh mencoret?, kanvas yang boleh dicoret).
 pub fn izin_murid(c: &rusqlite::Connection, murid: &str) -> (bool, Option<String>) {
     let boleh: bool = c
-        .query_row("SELECT can_draw FROM students WHERE id = ?1", rusqlite::params![murid], |r| r.get::<_, i64>(0))
+        // Kanvas yang dikunci proctor tidak boleh dicoret sampai guru membukanya.
+        .query_row("SELECT can_draw FROM students WHERE id = ?1 AND lock_canvas IS NULL", rusqlite::params![murid], |r| r.get::<_, i64>(0))
         .map(|n| n != 0)
         .unwrap_or(false);
     let sketsa = if boleh { pastikan_sketsa_murid(c, murid).map(|(s, _)| s).unwrap_or(None) } else { None };
@@ -593,6 +597,182 @@ pub async fn api_izin(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(z): 
             Json(json!({ "sketsa": sketsa })).into_response()
         }
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/* ── Proctor ───────────────────────────────────────────────────────── */
+//
+// Guru memilih dari panel Class → Students siapa yang diawasi (proctor) dan
+// siapa yang bebas. Murid yang diawasi dan meninggalkan halaman lebih dari
+// BATAS_PERGI_MS terkunci: kanvasnya (layar murid Canvas) atau ujiannya
+// (Exact Practice, yang memakai akun Canvas yang sama). Hanya guru yang bisa
+// membuka kuncinya lagi. Murid yang bebas tidak pernah terkunci.
+
+/// Lama boleh meninggalkan halaman sebelum terkunci.
+pub const BATAS_PERGI_MS: i64 = 30_000;
+
+/// (diawasi?, kunci kanvas sejak, kunci Practice sejak).
+pub fn status_proktor(c: &rusqlite::Connection, murid: &str) -> (bool, Option<i64>, Option<i64>) {
+    c.query_row(
+        "SELECT proctored, lock_canvas, lock_practice FROM students WHERE id = ?1",
+        rusqlite::params![murid],
+        |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?)),
+    )
+    .unwrap_or((false, None, None))
+}
+
+fn kolom_kunci(apa: &str) -> Option<&'static str> {
+    match apa {
+        "canvas" => Some("lock_canvas"),
+        "practice" => Some("lock_practice"),
+        _ => None,
+    }
+}
+
+/// Kunci (atau buka) kanvas / ujian Practice seorang murid. Mengunci hanya
+/// berlaku untuk murid yang diawasi. Ok(true) = ada yang berubah.
+pub fn tulis_kunci(murid: &str, apa: &str, kunci: bool) -> Result<bool, String> {
+    let kolom = kolom_kunci(apa).ok_or("Unknown lock.")?;
+    let c = koneksi()?;
+    let n = if kunci {
+        c.execute(
+            &format!("UPDATE students SET {kolom} = ?1 WHERE id = ?2 AND proctored = 1 AND {kolom} IS NULL"),
+            rusqlite::params![sekarang(), murid],
+        )
+    } else {
+        c.execute(&format!("UPDATE students SET {kolom} = NULL WHERE id = ?1 AND {kolom} IS NOT NULL"), rusqlite::params![murid])
+    }
+    .map_err(|e| e.to_string())?;
+    if n > 0 && apa == "canvas" {
+        // Kanvas terkunci = tidak boleh mencoret; dibuka = izin semula kembali.
+        let (boleh, sketsa) = if kunci { (false, None) } else { izin_murid(&c, murid) };
+        catat_izin(murid, boleh, sketsa);
+    }
+    Ok(n > 0)
+}
+
+fn kabari_proktor(hub: &Hub, murid: &str) {
+    let (aktif, kanvas, practice) = koneksi().map(|c| status_proktor(&c, murid)).unwrap_or((false, None, None));
+    let _ = hub.tx.send(
+        json!({ "t": "proktor", "murid": murid, "aktif": aktif, "kunciKanvas": kanvas, "kunciPractice": practice }).to_string(),
+    );
+    kabari(hub, "proktor", json!({ "murid": murid }));
+}
+
+/// Dipanggil server saat murid yang diawasi tidak kembali ke halaman kanvas
+/// dalam BATAS_PERGI_MS.
+pub async fn kunci_otomatis(hub: Arc<Hub>, murid: String, apa: &'static str) {
+    let m = murid.clone();
+    if let Ok(Ok(true)) = tokio::task::spawn_blocking(move || tulis_kunci(&m, apa, true)).await {
+        let h = hub.clone();
+        let _ = tokio::task::spawn_blocking(move || kabari_proktor(&h, &murid)).await;
+    }
+}
+
+/// Murid yang dimaksud permintaan ini sendiri (lewat sesi akunnya)?
+fn murid_sendiri(headers: &HeaderMap, murid: &str) -> bool {
+    crate::akun::sesi_dari(headers, None)
+        .and_then(|t| crate::akun::akun_dari_sesi(&t))
+        .is_some_and(|a| a == murid)
+}
+
+/// Permintaan dari server Exact Practice di Mac yang sama (header PIN kelas).
+fn dari_practice(hub: &Hub, headers: &HeaderMap) -> bool {
+    headers.get("x-exact-pin").and_then(|v| v.to_str().ok()).is_some_and(|p| p == hub.pin)
+}
+
+#[derive(Deserialize)]
+pub struct SetelProktor {
+    pub murid: String,
+    pub aktif: bool,
+}
+
+/// Guru menyalakan/mematikan proctor untuk seorang murid. Mematikan juga
+/// membuka semua kuncinya — murid yang bebas tidak pernah terkunci.
+pub async fn api_proktor(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(s): Json<SetelProktor>) -> Response {
+    if !sah(&hub, &headers, None) {
+        return tolak();
+    }
+    if !crate::server::guru_sah(&hub, &headers, None, None) {
+        return (StatusCode::UNAUTHORIZED, "Admin password required.").into_response();
+    }
+    let h = hub.clone();
+    let hasil = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let c = koneksi()?;
+        let n = c
+            .execute("UPDATE students SET proctored = ?1 WHERE id = ?2", rusqlite::params![s.aktif as i64, s.murid])
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("Student not found.".into());
+        }
+        if !s.aktif {
+            tulis_kunci(&s.murid, "canvas", false)?;
+            tulis_kunci(&s.murid, "practice", false)?;
+        }
+        kabari_proktor(&h, &s.murid);
+        Ok(())
+    })
+    .await;
+    match hasil {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Kunci {
+    pub murid: String,
+    /// 'canvas' | 'practice'
+    pub apa: String,
+    pub kunci: bool,
+}
+
+/// Mengunci: oleh HP murid itu sendiri (pulang ke halaman setelah > 30 detik),
+/// oleh server Practice (ujian ditinggal), atau oleh guru. Membuka: hanya guru.
+pub async fn api_kunci(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(k): Json<Kunci>) -> Response {
+    if kolom_kunci(&k.apa).is_none() {
+        return (StatusCode::BAD_REQUEST, "Unknown lock.").into_response();
+    }
+    let guru = crate::server::guru_sah(&hub, &headers, None, None);
+    let boleh = if k.kunci { guru || dari_practice(&hub, &headers) || murid_sendiri(&headers, &k.murid) } else { guru };
+    if !boleh {
+        return if k.kunci { tolak() } else { (StatusCode::UNAUTHORIZED, "Only the teacher can unlock.").into_response() };
+    }
+    let h = hub.clone();
+    let hasil = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        if tulis_kunci(&k.murid, &k.apa, k.kunci)? {
+            kabari_proktor(&h, &k.murid);
+        }
+        Ok(())
+    })
+    .await;
+    match hasil {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct QueryProktor {
+    pub murid: String,
+}
+
+/// Status proctor seorang murid — untuk Exact Practice (PIN), HP murid itu
+/// sendiri, atau guru.
+pub async fn api_status_proktor(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<QueryProktor>) -> Response {
+    if !(dari_practice(&hub, &headers) || murid_sendiri(&headers, &q.murid) || crate::server::guru_sah(&hub, &headers, None, None)) {
+        return tolak();
+    }
+    let hasil = tokio::task::spawn_blocking(move || koneksi().map(|c| status_proktor(&c, &q.murid))).await;
+    match hasil {
+        Ok(Ok((aktif, kanvas, practice))) => Json(json!({
+            "aktif": aktif, "kunciKanvas": kanvas, "kunciPractice": practice, "batasDetik": BATAS_PERGI_MS / 1000,
+        }))
+        .into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }

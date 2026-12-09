@@ -123,9 +123,23 @@ const perluPilih = !tertanam && params.get('tv') !== '1' && params.get('murid') 
  * kanvas "Tanya · Nama" dan antreannya ikut. Diisi setelah masuk.
  */
 // Alamat Exact Practice untuk tombol 📝 Practice. Tiap Mac punya domainnya
-// sendiri, jadi ditetapkan saat build: VITE_PRACTICE_URL=https://... npm run app:build
-// (bawaan: Mac utama Rico).
-const ALAMAT_PRACTICE = (import.meta.env.VITE_PRACTICE_URL as string | undefined) || 'https://practice2.exactprintsolution.com'
+// sendiri, jadi diambil dari Pengaturan lewat /api/practice saat halaman
+// dibuka. Nilai saat build (VITE_PRACTICE_URL) hanya jadi cadangan kalau
+// setelan itu kosong — membangun ulang tanpa env tidak lagi diam-diam
+// mengarahkan murid ke Practice milik Mac lain.
+const PRACTICE_BAWAAN = (import.meta.env.VITE_PRACTICE_URL as string | undefined) || 'https://practice2.exactprintsolution.com'
+let alamatPractice = PRACTICE_BAWAAN
+
+async function muatAlamatPractice(): Promise<void> {
+  try {
+    const r = await fetch('/api/practice', { cache: 'no-store' })
+    if (!r.ok) return
+    const { alamat } = (await r.json()) as { alamat?: string | null }
+    if (alamat) alamatPractice = alamat.replace(/\/$/, '')
+  } catch {
+    /* biarkan cadangan yang dipakai */
+  }
+}
 
 let muridId = ''
 let namaSaya = ''
@@ -663,6 +677,10 @@ function terima(p: PesanLangsung) {
     if (p.murid === muridId) terapkanIzin(p.boleh === true, (p.sketsa as string | null) ?? null)
     return
   }
+  if (p.t === 'proktor') {
+    if (sebagaiMurid && p.murid === muridId) terapkanProktor(p.aktif === true, (p.kunciKanvas as number | null) ?? null)
+    return
+  }
   if (p.dariMurid) {
     // Goresan murid berizin di kanvasnya: tampil di semua layar yang sedang
     // membuka kanvas itu, tanpa mengubah siapa yang diikuti.
@@ -976,6 +994,99 @@ async function mulai() {
   requestAnimationFrame(bingkai)
 }
 
+
+/* ── Proctor ───────────────────────────────────────────────────────── */
+//
+// Guru menyalakan proctor per murid dari panel Class. Murid yang diawasi dan
+// meninggalkan halaman ini (pindah aplikasi/tab, layar mati) lebih dari
+// BATAS_PERGI_MS terkunci kanvasnya sampai guru membukanya. Server yang
+// menghitung waktunya (lihat `awasi_pergi`); HP ini hanya melapor, ditambah
+// cadangan: kembali setelah lewat batas → minta kunci sendiri, kalau
+// sambungannya sempat putus sebelum laporan "pergi" sampai.
+// Di dalam Exact Practice (embed) kanvas tidak mengawasi: ujiannya sendiri
+// yang diawasi Practice.
+
+const BATAS_PERGI_MS = 30_000
+let proktorAktif = false
+let kunciKanvas: number | null = null
+/** Baru menekan tombol Practice: pergi ke tab Practice tidak dihitung. */
+let kePractice = false
+let pergiLokalSejak: number | null = null
+
+function diawasi() {
+  return sebagaiMurid && proktorAktif && !tertanam
+}
+
+function laporFokus() {
+  const tersembunyi = document.visibilityState !== 'visible'
+  kirim({
+    t: 'fokus',
+    aktif: !tersembunyi && document.hasFocus(),
+    tunggu: modeTunggu,
+    pergi: diawasi() && tersembunyi && !kePractice,
+  })
+}
+
+function catatPergiLokal() {
+  if (document.visibilityState !== 'visible') {
+    if (pergiLokalSejak === null && diawasi() && !kePractice) pergiLokalSejak = Date.now()
+    return
+  }
+  kePractice = false
+  const sejak = pergiLokalSejak
+  pergiLokalSejak = null
+  if (sejak === null || !diawasi() || kunciKanvas) return
+  const detik = Math.round((Date.now() - sejak) / 1000)
+  if (Date.now() - sejak > BATAS_PERGI_MS) {
+    terapkanProktor(true, Date.now())
+    void api('/api/kelas/kunci', { method: 'POST', json: { murid: muridId, apa: 'canvas', kunci: true } }).catch(() => {})
+  } else if (detik >= 3) {
+    tampilkanStatus(`You left the page for ${detik} s. More than ${BATAS_PERGI_MS / 1000} s locks your canvas.`)
+  }
+}
+
+function terapkanProktor(aktif: boolean, kunci: number | null) {
+  const sebelumnya = proktorAktif
+  proktorAktif = aktif
+  kunciKanvas = aktif ? kunci : null
+  // Mode menunggu melepas layar supaya HP boleh terkunci — itu sama dengan
+  // meninggalkan halaman, jadi tidak ditawarkan untuk murid yang diawasi.
+  const tunggu = document.getElementById('tombol-tunggu')
+  if (tunggu) tunggu.hidden = diawasi()
+  if (aktif && !sebelumnya && !tertanam) {
+    tampilkanStatus(`👁 Proctor is on: leaving this page for more than ${BATAS_PERGI_MS / 1000} s locks your canvas.`)
+  }
+  tampilkanKunciKanvas(!!kunciKanvas)
+  laporFokus()
+}
+
+function tampilkanKunciKanvas(terkunci: boolean) {
+  let lapis = document.getElementById('kunci-proktor')
+  if (!terkunci) {
+    lapis?.remove()
+    return
+  }
+  if (lapis) return
+  if (modeTunggu) void keluarModeTunggu('')
+  lapis = document.createElement('div')
+  lapis.id = 'kunci-proktor'
+  lapis.setAttribute('role', 'alertdialog')
+  lapis.style.cssText =
+    'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:24px;' +
+    'background:rgba(15,15,20,.92);color:#fff;text-align:center;font:500 16px/1.5 system-ui,-apple-system,sans-serif;touch-action:none'
+  lapis.innerHTML =
+    '<div style="max-width:360px"><div style="font-size:44px;line-height:1">🔒</div>' +
+    '<h2 style="margin:12px 0 6px;font-size:22px">Canvas locked</h2>' +
+    `<p style="margin:0;opacity:.85">You left this page for more than ${BATAS_PERGI_MS / 1000} seconds while proctored. ` +
+    'Ask your teacher to unlock it.</p></div>'
+  // Telan semua sentuhan supaya kanvas di belakangnya tidak bisa dipakai.
+  for (const e of ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'wheel', 'keydown'])
+    lapis.addEventListener(e, (ev) => {
+      ev.stopPropagation()
+      ev.preventDefault()
+    }, { passive: false })
+  document.body.appendChild(lapis)
+}
 
 /* ── Wake lock ─────────────────────────────────────────────────────── */
 
@@ -1316,7 +1427,10 @@ async function segarkanSaya() {
       kanvasGrup?: string | null
       zoom?: number
       duaJariUndo?: boolean
+      proktor?: boolean
+      kunciKanvas?: number | null
     }>(`/api/kelas/saya?murid=${encodeURIComponent(muridId)}`)
+    terapkanProktor(r.proktor === true, r.kunciKanvas ?? null)
     kanvasPribadi = r.kanvasPribadi ?? null
     kanvasGrup = r.kanvasGrup ?? null
     terapkanIzin(r.boleh === true, r.sketsa ?? null)
@@ -1681,21 +1795,28 @@ function pasangBilahMurid() {
   }
 
   // Lampu pengawasan: halaman disembunyikan (pindah aplikasi, layar dikunci)
-  // atau kehilangan fokus dilaporkan ke guru. Hanya sinyal, bukan kunci.
-  const lapor = () => kirim({ t: 'fokus', aktif: document.visibilityState === 'visible' && document.hasFocus(), tunggu: modeTunggu })
-  document.addEventListener('visibilitychange', lapor)
-  window.addEventListener('blur', lapor)
-  window.addEventListener('focus', lapor)
+  // atau kehilangan fokus dilaporkan ke guru. Untuk murid yang diawasi
+  // (proctor), halaman tersembunyi juga dilaporkan sebagai `pergi`: server
+  // mengunci kanvasnya kalau ia tidak kembali dalam 30 detik.
+  document.addEventListener('visibilitychange', () => {
+    catatPergiLokal()
+    laporFokus()
+  })
+  window.addEventListener('blur', laporFokus)
+  window.addEventListener('focus', laporFokus)
 
   pasangGrup()
   el('tombol-ekspor').onclick = () => void eksporPdfSaya()
   /* Exact Practice menumpang akun Canvas: token sesi ini ditukar jadi sesi
    * Practice di sana, jadi murid tidak perlu masuk dua kali. */
+  void muatAlamatPractice()
   el('tombol-latihan').onclick = () => {
     const sesi = sesiAktif()
     // Di Wi-Fi les lewat alamat lokal: Practice di Mac yang sama juga lewat lokal.
-    const dasar = diLokal ? `http://${location.hostname}:8770` : ALAMAT_PRACTICE
+    const dasar = diLokal ? `http://${location.hostname}:8770` : alamatPractice
     const tujuan = sesi ? `${dasar}/api/auth/canvas?sesi=${encodeURIComponent(sesi)}` : dasar
+    // Pindah ke Practice lewat tombol ini bukan "kabur": ujian di sana diawasi sendiri.
+    kePractice = true
     window.open(tujuan, '_blank', 'noopener')
   }
 }
@@ -3337,7 +3458,7 @@ async function keluarModeTunggu(pesan: string, bunyikan = false) {
   if (!modeTunggu) return
   modeTunggu = false
   el('tunggu').classList.remove('tampil')
-  kirim({ t: 'fokus', aktif: document.visibilityState === 'visible', tunggu: false })
+  laporFokus()
   await mintaWakeLock()
   if (bunyikan) {
     bunyi('bahas')

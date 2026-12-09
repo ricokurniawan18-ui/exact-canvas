@@ -12,6 +12,9 @@ import {
   anggotaGrup,
   bisukanMurid,
   izinkanCoret,
+  setelProktor,
+  bukaKunci,
+  BATAS_PERGI_DETIK,
   buatGrup,
   kosongkanAntrean,
   daftarAkun,
@@ -402,6 +405,36 @@ export function PanelKelas({
                       .catch(toastGalat)
                   }
                 />
+                <IconButton
+                  nama="mata"
+                  label={
+                    m.proctored
+                      ? `Proctored — leaving the page for more than ${BATAS_PERGI_DETIK} s locks their canvas and Practice exam. Tap to set free`
+                      : `Free (not proctored) — tap to proctor: leaving the page for more than ${BATAS_PERGI_DETIK} s will lock their canvas and Practice exam`
+                  }
+                  aktif={!!m.proctored}
+                  ukuran={12}
+                  onClick={() =>
+                    setelProktor(m.id, !m.proctored)
+                      .then(() => toast(m.proctored ? `${m.name} is free (not proctored)` : `${m.name} is proctored`))
+                      .catch(toastGalat)
+                  }
+                />
+                {!!m.proctored && k?.pergi && <PergiSejak sejak={k.pergi} />}
+                {!!m.lock_canvas && (
+                  <TombolBukaKunci
+                    label="Canvas"
+                    title={`Canvas locked at ${new Date(m.lock_canvas).toLocaleTimeString()} — left the page too long. Tap to unlock`}
+                    onClick={() => bukaKunci(m.id, 'canvas').then(() => toast(`${m.name}'s canvas unlocked`)).catch(toastGalat)}
+                  />
+                )}
+                {!!m.lock_practice && (
+                  <TombolBukaKunci
+                    label="Practice"
+                    title={`Practice exam locked at ${new Date(m.lock_practice).toLocaleTimeString()} — left the exam too long. Tap to unlock`}
+                    onClick={() => bukaKunci(m.id, 'practice').then(() => toast(`${m.name}'s Practice exam unlocked`)).catch(toastGalat)}
+                  />
+                )}
                 <IconButton
                   nama={m.muted_until && m.muted_until > Date.now() ? 'silang' : 'lonceng'}
                   label={m.muted_until && m.muted_until > Date.now() ? 'Muted — tap to allow questions again' : 'Mute questions from this student for 10 min'}
@@ -953,6 +986,12 @@ function KartuMurid({
         {baris('First seen', waktuLengkap(murid.first_seen))}
         {baris('Last seen', waktuLengkap(murid.last_seen))}
         {baris('Draw on canvas', murid.can_draw ? 'allowed' : 'not allowed')}
+        {baris(
+          'Proctor',
+          murid.proctored
+            ? `on${murid.lock_canvas ? ' · canvas locked' : ''}${murid.lock_practice ? ' · Practice locked' : ''}`
+            : 'off (free)',
+        )}
         {murid.muted_until && murid.muted_until > Date.now() && baris('Muted until', waktuLengkap(murid.muted_until))}
       </div>
       <div className="flex flex-col gap-0.5">
@@ -1005,5 +1044,48 @@ function KartuMurid({
         ))}
       </div>
     </div>
+  )
+}
+
+/** Murid yang diawasi sedang di luar halaman: hitung detik menuju kunci. */
+function PergiSejak({ sejak }: { sejak: number }) {
+  const [kini, setKini] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setKini(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const detik = Math.max(0, Math.floor((kini - sejak) / 1000))
+  return (
+    <span
+      className="ex-num"
+      style={{ fontSize: 11, fontWeight: 700, color: 'var(--down)' }}
+      title={`Left the page ${detik} s ago — locks after ${BATAS_PERGI_DETIK} s`}
+    >
+      away {detik}s
+    </span>
+  )
+}
+
+/** Tombol merah "🔒 Canvas/Practice": kunci proctor yang hanya guru bisa buka. */
+function TombolBukaKunci({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      className="inline-flex items-center gap-1"
+      style={{
+        fontSize: 11,
+        fontWeight: 700,
+        padding: '1px 7px',
+        borderRadius: 999,
+        border: '1px solid var(--down)',
+        color: 'var(--down)',
+        background: 'transparent',
+        cursor: 'pointer',
+      }}
+    >
+      <Icon nama="gembok" ukuran={11} /> {label} · unlock
+    </button>
   )
 }

@@ -94,6 +94,12 @@ export interface Murid {
   phone?: string | null
   /** 'guru' = akun ini guru pembantu. */
   role?: string | null
+  /** 1 = diawasi (proctor): meninggalkan halaman > 30 detik mengunci kanvas / ujian Practice. */
+  proctored?: number
+  /** Kanvas murid terkunci proctor sejak (ms), null = tidak. */
+  lock_canvas?: number | null
+  /** Ujian Exact Practice terkunci proctor sejak (ms), null = tidak. */
+  lock_practice?: number | null
 }
 
 /** Akun murid (nomor HP + sandi) — identitas yang mengikuti anak ke perangkat mana pun. */
@@ -229,6 +235,22 @@ export async function bisukanMurid(muridId: string, menit: number): Promise<void
  */
 export async function izinkanCoret(muridId: string, boleh: boolean): Promise<void> {
   await api('/api/kelas/izin', { method: 'POST', json: { murid: muridId, boleh } })
+}
+
+/** Batas meninggalkan halaman sebelum murid yang diawasi terkunci (sama dengan server). */
+export const BATAS_PERGI_DETIK = 30
+
+/**
+ * Nyalakan/matikan proctor untuk seorang murid. Mematikan juga membuka
+ * kuncinya — murid yang bebas tidak pernah terkunci.
+ */
+export async function setelProktor(muridId: string, aktif: boolean): Promise<void> {
+  await api('/api/kelas/proktor', { method: 'POST', json: { murid: muridId, aktif } })
+}
+
+/** Buka kunci proctor: kanvas murid atau ujian Exact Practice-nya. */
+export async function bukaKunci(muridId: string, apa: 'canvas' | 'practice'): Promise<void> {
+  await api('/api/kelas/kunci', { method: 'POST', json: { murid: muridId, apa, kunci: false } })
 }
 
 /** Tutup semua pertanyaan yang masih terbuka. */

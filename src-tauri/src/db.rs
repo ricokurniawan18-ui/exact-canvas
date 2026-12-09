@@ -165,6 +165,14 @@ pub fn migrations() -> Vec<Migration> {
                   );
                   CREATE INDEX IF NOT EXISTS idx_notes_murid ON notes(student_id, created_at);",
         },
+        Migration {
+            version: 19,
+            description: "proctor per murid: diawasi atau bebas; kunci kanvas & kunci ujian Practice",
+            kind: MigrationKind::Up,
+            sql: "ALTER TABLE students ADD COLUMN proctored INTEGER NOT NULL DEFAULT 0;
+                  ALTER TABLE students ADD COLUMN lock_canvas INTEGER;
+                  ALTER TABLE students ADD COLUMN lock_practice INTEGER;",
+        },
     ]
 }
 

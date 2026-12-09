@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::net::{IpAddr, SocketAddr, TcpListener as StdTcpListener, UdpSocket};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::Body,
@@ -52,6 +52,9 @@ pub struct Klien {
     /// Id akun guru pembantu untuk editor yang masuk lewat akun ber-peran guru;
     /// kosong untuk guru utama (sandi admin / aplikasi Mac), TV, dan murid.
     pub guru: String,
+    /// Murid yang diawasi (proctor) sedang meninggalkan halaman sejak kapan
+    /// (ms). Lewat 30 detik → kanvasnya terkunci. Panel guru menampilkannya.
+    pub pergi: Option<i64>,
 }
 
 pub struct Hub {
@@ -245,6 +248,20 @@ pub fn share_set_public(alamat: Option<String>) {
     *ALAMAT_PUBLIK.lock().unwrap_or_else(|e| e.into_inner()) = bersih;
 }
 
+/// Alamat Exact Practice milik Mac ini (mis. https://practice3.exactprintsolution.com).
+/// Tombol 📝 Practice di layar murid memakainya. Disetel di Pengaturan, bukan
+/// saat build: satu bundel yang sama dipakai semua Mac, dan membangun ulang
+/// tanpa VITE_PRACTICE_URL tidak lagi diam-diam mengarahkan murid ke Mac lain.
+static ALAMAT_PRACTICE: Mutex<Option<String>> = Mutex::new(None);
+
+#[tauri::command]
+pub fn share_set_practice(alamat: Option<String>) {
+    let bersih = alamat
+        .map(|a| a.trim().trim_end_matches('/').to_string())
+        .filter(|a| a.starts_with("http://") || a.starts_with("https://"));
+    *ALAMAT_PRACTICE.lock().unwrap_or_else(|e| e.into_inner()) = bersih;
+}
+
 #[tauri::command]
 pub async fn share_start(app: AppHandle, pin: Option<String>) -> Result<InfoBerbagi, String> {
     if let Some(a) = BERBAGI.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -355,6 +372,7 @@ fn rute(hub: Arc<Hub>) -> Router {
         .route("/tv", get(halaman_tv))
         .route("/api/boot", get(api_boot))
         .route("/api/lokal", get(api_lokal))
+        .route("/api/practice", get(api_practice))
         .route("/api/vault", get(api_vault))
         .route("/api/admin/cek", get(api_admin_cek))
         .route("/api/canvas", get(api_canvas_list))
@@ -373,6 +391,8 @@ fn rute(hub: Arc<Hub>) -> Router {
         .route("/api/kelas/foto-data", axum::routing::post(crate::kelas::api_foto_data))
         .route("/api/kelas/paham", axum::routing::post(crate::kelas::api_paham))
         .route("/api/kelas/izin", axum::routing::post(crate::kelas::api_izin))
+        .route("/api/kelas/proktor", get(crate::kelas::api_status_proktor).post(crate::kelas::api_proktor))
+        .route("/api/kelas/kunci", axum::routing::post(crate::kelas::api_kunci))
         .route("/api/akun/daftar", axum::routing::post(crate::akun::api_daftar))
         .route("/api/akun/masuk", axum::routing::post(crate::akun::api_masuk_akun))
         .route("/api/akun/saya", get(crate::akun::api_saya_akun))
@@ -685,6 +705,14 @@ async fn api_lokal(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Qu
         .map(|j| json!({ "url": format!("http://{}:{}", j.ip, hub.port), "nama": j.nama }))
         .collect();
     Json(json!({ "publik": publik, "lokal": lokal })).into_response()
+}
+
+/// Alamat Exact Practice untuk tombol 📝 Practice. Kosong = layar murid
+/// memakai alamat bawaan yang ditanam saat build. Tanpa PIN dengan sengaja:
+/// hanya sebuah URL, sama seperti /api/boot.
+async fn api_practice() -> Response {
+    let alamat = ALAMAT_PRACTICE.lock().ok().and_then(|a| a.clone());
+    Json(json!({ "alamat": alamat })).into_response()
 }
 
 /* ── API vault ─────────────────────────────────────────────────────── */
@@ -1186,6 +1214,7 @@ async fn ws_masuk(
         keluar: 0,
         tunggu: false,
         guru,
+        pergi: None,
     };
     ws.on_upgrade(move |soket| layani(soket, hub, klien))
 }
@@ -1356,6 +1385,11 @@ async fn layani(soket: WebSocket, hub: Arc<Hub>, klien: Klien) {
                                 continue;
                             }
                             if jenis == "fokus" {
+                                // `pergi`: HP murid yang diawasi melaporkan halamannya
+                                // tersembunyi (pindah aplikasi/tab, layar mati). Bukan
+                                // sekadar kehilangan fokus — klik di iframe pun memicu itu.
+                                let pergi = !murid.is_empty() && v.get("pergi").and_then(|x| x.as_bool()).unwrap_or(false);
+                                let mut awasi: Option<i64> = None;
                                 if let Ok(mut k) = hub.klien.lock() {
                                     if let Some(me) = k.iter_mut().find(|x| x.id == id) {
                                         let aktif = v.get("aktif").and_then(|x| x.as_bool()).unwrap_or(true);
@@ -1366,7 +1400,17 @@ async fn layani(soket: WebSocket, hub: Arc<Hub>, klien: Klien) {
                                         }
                                         me.fokus = aktif || tunggu;
                                         me.tunggu = tunggu;
+                                        if !pergi {
+                                            me.pergi = None;
+                                        } else if me.pergi.is_none() {
+                                            let kini = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                                            me.pergi = Some(kini);
+                                            awasi = Some(kini);
+                                        }
                                     }
+                                }
+                                if let Some(sejak) = awasi {
+                                    tokio::spawn(awasi_pergi(hub.clone(), id.clone(), murid.clone(), sejak));
                                 }
                                 siarkan_klien(&hub);
                                 continue;
@@ -1442,6 +1486,25 @@ async fn layani(soket: WebSocket, hub: Arc<Hub>, klien: Klien) {
         k.retain(|x| x.id != id);
     }
     siarkan_klien(&hub);
+}
+
+/// Murid yang diawasi melaporkan halamannya tersembunyi pada `sejak`. Kalau
+/// sesudah BATAS_PERGI_MS ia belum kembali — sambungan yang sama masih
+/// "pergi" sejak saat itu, atau sambungannya putus dan tidak ada layar lain
+/// miliknya yang terbuka — kanvasnya dikunci. Server yang menghitung, jadi
+/// menutup tab atau mematikan HP tidak menghindarinya.
+async fn awasi_pergi(hub: Arc<Hub>, id: String, murid: String, sejak: i64) {
+    tokio::time::sleep(std::time::Duration::from_millis(crate::kelas::BATAS_PERGI_MS as u64)).await;
+    let masih_pergi = match hub.klien.lock() {
+        Ok(k) => match k.iter().find(|x| x.id == id) {
+            Some(me) => me.pergi == Some(sejak),
+            None => !k.iter().any(|x| x.murid == murid && x.pergi.is_none()),
+        },
+        Err(_) => false,
+    };
+    if masih_pergi {
+        crate::kelas::kunci_otomatis(hub, murid, "canvas").await;
+    }
 }
 
 /// Nilai string sebuah kunci JSON tingkat mana pun, dicari tanpa mengurai

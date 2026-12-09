@@ -20,6 +20,8 @@ export interface Klien {
   tunggu: boolean
   /** Id akun guru pembantu (editor yang masuk lewat akun); kosong untuk guru utama. */
   guru?: string
+  /** Murid yang diawasi (proctor) meninggalkan halaman sejak (ms); null = di halaman. */
+  pergi?: number | null
 }
 
 export interface PesanLangsung {
