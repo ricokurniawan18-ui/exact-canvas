@@ -682,6 +682,17 @@ fn dari_practice(hub: &Hub, headers: &HeaderMap) -> bool {
     headers.get("x-exact-pin").and_then(|v| v.to_str().ok()).is_some_and(|p| p == hub.pin)
 }
 
+/// Server Exact Practice di Mac yang sama atas nama guru yang sudah masuk
+/// di Practice (tab Pantau langsung). PIN kelas saja tidak cukup — murid bisa
+/// tahu PIN-nya — jadi harus juga sambungan loopback TANPA header proxy
+/// (permintaan lewat Cloudflare juga tiba dari 127.0.0.1 tetapi selalu
+/// membawa cf-connecting-ip), sama seperti api_sesi_akun.
+fn practice_lokal(hub: &Hub, headers: &HeaderMap) -> bool {
+    let lewat_proxy = ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"].iter().any(|h| headers.contains_key(*h));
+    let asal = headers.get("x-exact-asal").and_then(|v| v.to_str().ok()).unwrap_or("");
+    !lewat_proxy && (asal == "127.0.0.1" || asal == "::1") && dari_practice(hub, headers)
+}
+
 #[derive(Deserialize)]
 pub struct SetelProktor {
     pub murid: String,
@@ -691,11 +702,13 @@ pub struct SetelProktor {
 /// Guru menyalakan/mematikan proctor untuk seorang murid. Mematikan juga
 /// membuka semua kuncinya — murid yang bebas tidak pernah terkunci.
 pub async fn api_proktor(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(s): Json<SetelProktor>) -> Response {
-    if !sah(&hub, &headers, None) {
-        return tolak();
-    }
-    if !crate::server::guru_sah(&hub, &headers, None, None) {
-        return (StatusCode::UNAUTHORIZED, "Admin password required.").into_response();
+    if !practice_lokal(&hub, &headers) {
+        if !sah(&hub, &headers, None) {
+            return tolak();
+        }
+        if !crate::server::guru_sah(&hub, &headers, None, None) {
+            return (StatusCode::UNAUTHORIZED, "Admin password required.").into_response();
+        }
     }
     let h = hub.clone();
     let hasil = tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -735,7 +748,7 @@ pub async fn api_kunci(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(k):
     if kolom_kunci(&k.apa).is_none() {
         return (StatusCode::BAD_REQUEST, "Unknown lock.").into_response();
     }
-    let guru = crate::server::guru_sah(&hub, &headers, None, None);
+    let guru = crate::server::guru_sah(&hub, &headers, None, None) || practice_lokal(&hub, &headers);
     let boleh = if k.kunci { guru || dari_practice(&hub, &headers) || murid_sendiri(&headers, &k.murid) } else { guru };
     if !boleh {
         return if k.kunci { tolak() } else { (StatusCode::UNAUTHORIZED, "Only the teacher can unlock.").into_response() };
