@@ -11,6 +11,7 @@
 import { api as apiTanpaBatas, pinTersimpan, namaPerangkat, sesiAktif, simpanPin, simpanSesi } from '@/lib/api'
 import { dengarkanLangsung, jumlahBelumDiakui, kirim, kirimPasti, mulaiSinkron, useSinkron, type PesanLangsung } from '@/lib/sinkron'
 import { bunyi } from '@/lib/kelas'
+import { pasangTombolKalkulator, terapkanKalkulator } from './kalkulator'
 import { pilihTujuan, tulisBerkas } from '@/lib/berkas'
 import { ANGGARAN_PDF, padatkanHalaman } from '@/lib/pdf'
 import { JARAK_HALAMAN, kertasDari, kotakHalaman } from '@/modules/canvas/kertas'
@@ -675,6 +676,11 @@ function terima(p: PesanLangsung) {
   }
   if (p.t === 'izin') {
     if (p.murid === muridId) terapkanIzin(p.boleh === true, (p.sketsa as string | null) ?? null)
+    return
+  }
+  if (p.t === 'kalkulator') {
+    if (sebagaiMurid && p.murid === muridId && terapkanKalkulator(p.aktif === true))
+      tampilkanStatus(p.aktif === true ? '🧮 Your teacher turned on the calculator (button at the bottom).' : '🧮 Your teacher turned off the calculator.')
     return
   }
   if (p.t === 'proktor') {
@@ -1429,8 +1435,10 @@ async function segarkanSaya() {
       duaJariUndo?: boolean
       proktor?: boolean
       kunciKanvas?: number | null
+      kalkulator?: boolean
     }>(`/api/kelas/saya?murid=${encodeURIComponent(muridId)}`)
     terapkanProktor(r.proktor === true, r.kunciKanvas ?? null)
+    terapkanKalkulator(r.kalkulator === true)
     kanvasPribadi = r.kanvasPribadi ?? null
     kanvasGrup = r.kanvasGrup ?? null
     terapkanIzin(r.boleh === true, r.sketsa ?? null)
@@ -1772,6 +1780,7 @@ function pasangBilahMurid() {
     })
   }
   el('tombol-tunggu').onclick = () => void masukModeTunggu()
+  pasangTombolKalkulator(document.getElementById('tombol-kalkulator') as HTMLButtonElement | null)
   el('tunggu').onclick = () => void keluarModeTunggu('Back on the board.')
   // Izin notifikasi diminta di sini, saat masih ada ketukan pengguna di sesi ini.
   try {

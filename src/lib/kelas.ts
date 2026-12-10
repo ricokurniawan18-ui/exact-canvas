@@ -100,6 +100,8 @@ export interface Murid {
   lock_canvas?: number | null
   /** Ujian Exact Practice terkunci proctor sejak (ms), null = tidak. */
   lock_practice?: number | null
+  /** 1 = kalkulator tampil di layar murid. */
+  calculator?: number
 }
 
 /** Akun murid (nomor HP + sandi) — identitas yang mengikuti anak ke perangkat mana pun. */
@@ -246,6 +248,14 @@ export const BATAS_PERGI_DETIK = 30
  */
 export async function setelProktor(muridId: string, aktif: boolean): Promise<void> {
   await api('/api/kelas/proktor', { method: 'POST', json: { murid: muridId, aktif } })
+}
+
+/**
+ * Nyalakan/matikan kalkulator di layar murid — supaya anak tidak keluar
+ * aplikasi mencari kalkulator. `muridId` '*' = semua murid sekaligus.
+ */
+export async function setelKalkulator(muridId: string, aktif: boolean): Promise<void> {
+  await api('/api/kelas/kalkulator', { method: 'POST', json: { murid: muridId, aktif } })
 }
 
 /** Buka kunci proctor: kanvas murid atau ujian Exact Practice-nya. */

@@ -173,6 +173,12 @@ pub fn migrations() -> Vec<Migration> {
                   ALTER TABLE students ADD COLUMN lock_canvas INTEGER;
                   ALTER TABLE students ADD COLUMN lock_practice INTEGER;",
         },
+        Migration {
+            version: 20,
+            description: "kalkulator di layar murid, dinyalakan guru per murid",
+            kind: MigrationKind::Up,
+            sql: "ALTER TABLE students ADD COLUMN calculator INTEGER NOT NULL DEFAULT 0;",
+        },
     ]
 }
 

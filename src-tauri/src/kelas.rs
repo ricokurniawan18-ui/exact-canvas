@@ -211,8 +211,13 @@ pub async fn api_saya(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q):
             .map(|v| v != "false")
             .unwrap_or(true);
         let (proktor, kunci_kanvas, _) = status_proktor(&c, &murid);
+        let kalkulator: bool = c
+            .query_row("SELECT calculator FROM students WHERE id = ?1", rusqlite::params![murid], |r| r.get::<_, i64>(0))
+            .map(|v| v != 0)
+            .unwrap_or(false);
         Ok((json!({
             "proktor": proktor,
+            "kalkulator": kalkulator,
             "kunciKanvas": kunci_kanvas,
             "grup": grup.map(|(id, nama, target)| json!({ "id": id, "nama": nama, "target": target })),
             "tanya": tanya.map(|(id, status, dibuat, teks)| json!({ "id": id, "status": status, "dibuat": dibuat, "teks": teks, "urutan": urutan.map(|u| u + 1) })),
@@ -786,6 +791,54 @@ pub async fn api_status_proktor(State(hub): State<Arc<Hub>>, headers: HeaderMap,
         }))
         .into_response(),
         Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/* ── Kalkulator ────────────────────────────────────────────────────── */
+//
+// Guru menyalakan kalkulator di layar murid (per murid atau semua sekaligus)
+// supaya anak tidak keluar aplikasi mencari kalkulator — yang bagi murid
+// yang diawasi berarti terkunci.
+
+#[derive(Deserialize)]
+pub struct SetelKalkulator {
+    /// id murid, atau "*" = semua murid.
+    pub murid: String,
+    pub aktif: bool,
+}
+
+pub async fn api_kalkulator(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(s): Json<SetelKalkulator>) -> Response {
+    if !crate::server::guru_sah(&hub, &headers, None, None) {
+        return (StatusCode::UNAUTHORIZED, "Admin password required.").into_response();
+    }
+    let h = hub.clone();
+    let hasil = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let c = koneksi()?;
+        let ids: Vec<String> = if s.murid == "*" {
+            c.execute("UPDATE students SET calculator = ?1", rusqlite::params![s.aktif as i64]).map_err(|e| e.to_string())?;
+            let mut st = c.prepare("SELECT id FROM students").map_err(|e| e.to_string())?;
+            let v = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?.flatten().collect();
+            v
+        } else {
+            let n = c
+                .execute("UPDATE students SET calculator = ?1 WHERE id = ?2", rusqlite::params![s.aktif as i64, s.murid])
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("Student not found.".into());
+            }
+            vec![s.murid.clone()]
+        };
+        for id in &ids {
+            let _ = h.tx.send(json!({ "t": "kalkulator", "murid": id, "aktif": s.aktif }).to_string());
+        }
+        kabari(&h, "kalkulator", json!({ "murid": s.murid }));
+        Ok(())
+    })
+    .await;
+    match hasil {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }

@@ -392,6 +392,7 @@ fn rute(hub: Arc<Hub>) -> Router {
         .route("/api/kelas/paham", axum::routing::post(crate::kelas::api_paham))
         .route("/api/kelas/izin", axum::routing::post(crate::kelas::api_izin))
         .route("/api/kelas/proktor", get(crate::kelas::api_status_proktor).post(crate::kelas::api_proktor))
+        .route("/api/kelas/kalkulator", axum::routing::post(crate::kelas::api_kalkulator))
         .route("/api/kelas/kunci", axum::routing::post(crate::kelas::api_kunci))
         .route("/api/akun/daftar", axum::routing::post(crate::akun::api_daftar))
         .route("/api/akun/masuk", axum::routing::post(crate::akun::api_masuk_akun))

@@ -13,6 +13,7 @@ import {
   bisukanMurid,
   izinkanCoret,
   setelProktor,
+  setelKalkulator,
   bukaKunci,
   BATAS_PERGI_DETIK,
   buatGrup,
@@ -261,6 +262,32 @@ export function PanelKelas({
               ))}
             </div>
           )}
+          {semuaMurid.length > 0 && (
+            <div className="flex items-center gap-1" style={{ fontSize: 'var(--fs-label)' }}>
+              <Icon nama="kalkulator" ukuran={13} />
+              <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--ink-faint)' }}>
+                Calculator on phones · {semuaMurid.filter((m) => m.calculator).length} on
+              </span>
+              <button
+                type="button"
+                className="ex-btn"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                title="Show the calculator on every student's screen"
+                onClick={() => setelKalkulator('*', true).then(() => toast('Calculator on for all students')).catch(toastGalat)}
+              >
+                All on
+              </button>
+              <button
+                type="button"
+                className="ex-btn"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                title="Hide the calculator from every student's screen"
+                onClick={() => setelKalkulator('*', false).then(() => toast('Calculator off for all students')).catch(toastGalat)}
+              >
+                All off
+              </button>
+            </div>
+          )}
           {saringMurid === 'online' && semuaMurid.length > 0 && !semuaMurid.some((m) => hadir.has(m.id)) && (
             <p className="ex-label" style={{ color: 'var(--ink-faint)' }}>
               No student is connected right now.
@@ -402,6 +429,17 @@ export function PanelKelas({
                   onClick={() =>
                     izinkanCoret(m.id, !m.can_draw)
                       .then(() => toast(m.can_draw ? `${m.name} can no longer draw` : `${m.name} can now draw on their canvas`))
+                      .catch(toastGalat)
+                  }
+                />
+                <IconButton
+                  nama="kalkulator"
+                  label={m.calculator ? 'Calculator shown on their screen — tap to hide' : 'Show a calculator on their screen (so they need not leave the app)'}
+                  aktif={!!m.calculator}
+                  ukuran={12}
+                  onClick={() =>
+                    setelKalkulator(m.id, !m.calculator)
+                      .then(() => toast(m.calculator ? `Calculator off for ${m.name}` : `Calculator on for ${m.name}`))
                       .catch(toastGalat)
                   }
                 />
