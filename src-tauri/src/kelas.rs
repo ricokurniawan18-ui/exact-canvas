@@ -572,7 +572,10 @@ pub async fn api_izin(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(z): 
     if !sah(&hub, &headers, None) {
         return tolak();
     }
-    if !crate::server::guru_sah(&hub, &headers, None, None) {
+    // Murid sendiri juga boleh menyalakan/mematikan coret di kanvasnya
+    // (tombol ✏️ di HP) — kecuali kanvasnya sedang dikunci proctor.
+    let sendiri = !crate::server::guru_sah(&hub, &headers, None, None);
+    if sendiri && !murid_sendiri(&headers, &z.murid) {
         return (StatusCode::UNAUTHORIZED, "Admin password required.").into_response();
     }
     let murid = z.murid.clone();
@@ -581,8 +584,12 @@ pub async fn api_izin(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(z): 
         let c = koneksi()?;
         // Namanya kini dipakai `pastikan_sketsa_murid`; di sini cukup pagar
         // bahwa muridnya memang ada sebelum izinnya diubah.
-        c.query_row("SELECT 1 FROM students WHERE id = ?1", rusqlite::params![murid], |_| Ok(()))
+        let terkunci: Option<i64> = c
+            .query_row("SELECT lock_canvas FROM students WHERE id = ?1", rusqlite::params![murid], |r| r.get(0))
             .map_err(|_| "Student not found.".to_string())?;
+        if sendiri && boleh && terkunci.is_some() {
+            return Err("Your canvas is locked by the teacher.".to_string());
+        }
         c.execute("UPDATE students SET can_draw = ?1 WHERE id = ?2", rusqlite::params![boleh as i64, murid]).map_err(|e| e.to_string())?;
         if !boleh {
             return Ok((None, None));

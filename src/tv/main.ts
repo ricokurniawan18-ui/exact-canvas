@@ -695,6 +695,17 @@ function terima(p: PesanLangsung) {
     return
   }
   if (!bolehIkuti(p.src)) return
+  if (
+    sebagaiMurid &&
+    modeCoret &&
+    p.aktif !== false &&
+    ['goresan', 'titik', 'objek', 'ubah', 'instrumen'].includes(p.t) &&
+    typeof p.idKanvas === 'string' &&
+    (p.idKanvas === kanvasSaya || p.idKanvas === kanvasGrup) &&
+    useSinkron.getState().klien.find((x) => x.id === p.src)?.guru
+  ) {
+    tawarkanIkuti(p.idKanvas)
+  }
   // Guru aktif di kanvas grup saya sementara saya di kanvas pribadi: pindah
   // otomatis ke grup (bisa kembali) — kecuali saya baru saja mencoret sendiri.
   if (
@@ -730,13 +741,13 @@ function terima(p: PesanLangsung) {
   // selama JEDA_BEBAS_MS sejak gesernya yang terakhir. Sesudah jeda itu, coretan guru berikutnya
   // menariknya kembali (kembaliIkuti); sebelum itu hanya tombol "Follow the teacher" yang
   // mengembalikannya. Pandangan guru tetap dicatat, jadi layar langsung pindah ke posisi guru sekarang.
-  if (bebas && !modeCoret && !izinCoret.boleh && (p.t === 'goresan' || p.t === 'instrumen' || p.t === 'objek') && p.src === sumber
+  if (bebas && !modeCoret && (p.t === 'goresan' || p.t === 'instrumen' || p.t === 'objek') && p.src === sumber
       && Date.now() - terakhirBebasMs >= JEDA_BEBAS_MS) {
     kembaliIkuti()
   }
-  // Berizin menulis (mencoret atau baru diizinkan): pandangan guru tidak
-  // menggeser layar ini — layarnya penuh miliknya sendiri.
-  if ((modeCoret || izinCoret.boleh) && p.t === 'pandangan') return
+  // Sedang mencoret: pandangan guru tidak menggeser layar ini — tetapi kalau
+  // guru sedang aktif di kanvas ini/grup, murid ditawari ikut (tawarkanIkuti).
+  if (modeCoret && p.t === 'pandangan') return
 
   terapkanPesan(p)
 }
@@ -1063,6 +1074,7 @@ function terapkanProktor(aktif: boolean, kunci: number | null) {
     tampilkanStatus(`👁 Proctor is on: leaving this page for more than ${BATAS_PERGI_MS / 1000} s locks your canvas.`)
   }
   tampilkanKunciKanvas(!!kunciKanvas)
+  el('tombol-coret').hidden = !izinCoret.boleh && !bisaCoretSendiri()
   laporFokus()
 }
 
@@ -1944,7 +1956,7 @@ function pasangGrup() {
     void (async () => {
       melihatRiwayat = false
       el('kembali-riwayat').hidden = true
-      if (izinCoret.boleh && (izinCoret.sketsa === kanvasSaya || kanvasSaya === kanvasPribadi)) el('tombol-coret').hidden = false
+      if (bisaCoretSendiri() || (izinCoret.boleh && (izinCoret.sketsa === kanvasSaya || kanvasSaya === kanvasPribadi))) el('tombol-coret').hidden = false
       if (kanvasSaya) {
         await muatSketsa(kanvasSaya)
         pandanganSumber = null
@@ -2319,6 +2331,11 @@ function terimaBahas(t: { murid: string; nama: string; anggota?: string[]; grup?
   const segrup = !punyaku && (t.anggota ?? []).includes(muridId)
   if (!punyaku && !segrup) return
   kabariInduk('bahas', { punyaku, nama: t.nama })
+  // Sedang mencoret sendiri: jangan direbut paksa — tawarkan ikut guru.
+  if (modeCoret) {
+    tawaranDiamSampai = 0
+    tawarkanIkuti((t as { sketsa?: string | null }).sketsa ?? kanvasSaya ?? '')
+  }
   // Langsung ikuti perangkat guru yang membahas — tidak menunggu ia bergerak.
   bebas = false
   kanvasSaya = (t as { sketsa?: string | null }).sketsa ?? null
@@ -2656,7 +2673,7 @@ function terapkanIzin(boleh: boolean, sketsaId: string | null) {
   const berubah = izinCoret.boleh !== boleh || izinCoret.sketsa !== sketsaId
   izinCoret = { boleh, sketsa: sketsaId }
   const tombol = el('tombol-coret') as HTMLButtonElement
-  tombol.hidden = !boleh
+  tombol.hidden = !boleh && !bisaCoretSendiri()
   el('tombol-sisip-foto').hidden = !boleh
   // Berizin menulis: layar penuh miliknya, tombol "ikuti" (kembali ke guru)
   // tidak relevan lagi — lihat pengecekan izinCoret.boleh di `terima`.
@@ -2664,14 +2681,34 @@ function terapkanIzin(boleh: boolean, sketsaId: string | null) {
   if (!boleh && modeCoret) {
     selesaiCoret()
     tampilkanStatus('The teacher turned off drawing.', true)
-  } else if (boleh && berubah && !modeCoret) {
+  } else if (boleh && berubah && !modeCoret && !mintaSendiri) {
     tampilkanStatus('You may draw on your canvas — tap ✏️', true)
     bunyi('bahas')
   }
 }
 
+/** Murid yang masuk dengan akunnya boleh menyalakan coret sendiri (tanpa
+ *  menunggu guru), kecuali kanvasnya dikunci proctor atau sedang melihat riwayat. */
+function bisaCoretSendiri(): boolean {
+  return sebagaiMurid && !!muridId && !luring && !kunciKanvas && !melihatRiwayat
+}
+/** Sedang menyalakan coret atas permintaan sendiri — tak perlu bunyi "boleh mencoret". */
+let mintaSendiri = false
+
 /** Buka kanvas saya dan nyalakan mode coret. */
 async function mulaiCoret() {
+  if ((!izinCoret.boleh || !izinCoret.sketsa) && bisaCoretSendiri()) {
+    mintaSendiri = true
+    try {
+      const r = await api<{ sketsa?: string | null }>('/api/kelas/izin', { method: 'POST', json: { murid: muridId, boleh: true } })
+      terapkanIzin(!!r.sketsa, r.sketsa ?? null)
+    } catch (e) {
+      const pesan = e instanceof Error && /locked/i.test(e.message) ? 'Your canvas is locked by the teacher.' : 'Could not turn on drawing — ask your teacher.'
+      tampilkanStatus(pesan, true)
+    } finally {
+      mintaSendiri = false
+    }
+  }
   if (!izinCoret.boleh || !izinCoret.sketsa) return
   // Mencoret di kanvas yang sedang dilihat kalau itu kanvas saya (pribadi
   // atau grup); selain itu di kanvas izin bawaan.
@@ -2692,6 +2729,61 @@ async function mulaiCoret() {
   tampilkanStatus('Drawing on your canvas · two fingers to move')
 }
 
+/* ── Tawaran "ikuti guru" ─────────────────────────────────────────── */
+/** Sampai kapan tawaran tidak muncul lagi setelah murid memilih tetap mencoret. */
+let tawaranDiamSampai = 0
+
+function tutupTawaranIkuti() {
+  document.getElementById('tawaran-ikuti')?.remove()
+}
+
+/** Guru sedang membahas di kanvas ini (atau kanvas grup) sementara murid
+ *  mencoret sendiri: tawarkan kembali mengikuti layar guru. */
+function tawarkanIkuti(idKanvas: string) {
+  if (Date.now() < tawaranDiamSampai || document.getElementById('tawaran-ikuti')) return
+  const kotak = document.createElement('div')
+  kotak.id = 'tawaran-ikuti'
+  kotak.setAttribute('role', 'alertdialog')
+  kotak.style.cssText =
+    'position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147482000;' +
+    'display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;max-width:94vw;padding:10px 12px;border-radius:14px;' +
+    'background:var(--ink,#111);color:var(--bg,#fff);font:500 14px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.3)'
+  const teks = document.createElement('span')
+  teks.textContent = idKanvas === kanvasGrup && kanvasSaya !== kanvasGrup
+    ? '🧑‍🏫 The teacher is explaining on your group canvas.'
+    : '🧑‍🏫 The teacher is explaining.'
+  const ikut = document.createElement('button')
+  ikut.textContent = 'Follow the teacher'
+  ikut.style.cssText = 'font:inherit;font-weight:600;padding:8px 12px;border-radius:10px;border:0;background:var(--accent,#2563eb);color:#fff'
+  const tetap = document.createElement('button')
+  tetap.textContent = 'Keep drawing'
+  tetap.style.cssText = 'font:inherit;padding:8px 12px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit'
+  ikut.onclick = () => {
+    tutupTawaranIkuti()
+    selesaiCoret()
+    if (idKanvas !== kanvasSaya) {
+      if (idKanvas === kanvasGrup) otomatisKeGrup = true
+      void keKanvas(idKanvas)
+    }
+    kembaliIkuti()
+    tampilkanStatus('Following the teacher · tap ✏️ to draw again')
+  }
+  tetap.onclick = () => {
+    tutupTawaranIkuti()
+    tawaranDiamSampai = Date.now() + 90_000
+  }
+  kotak.append(teks, ikut, tetap)
+  document.body.appendChild(kotak)
+  bunyi('bahas')
+  // Tidak dijawab: hilang sendiri, muncul lagi pada coretan guru berikutnya setelah jeda.
+  setTimeout(() => {
+    if (kotak.isConnected) {
+      kotak.remove()
+      tawaranDiamSampai = Date.now() + 30_000
+    }
+  }, 20_000)
+}
+
 function selesaiCoret() {
   if (goresanSaya) selesaiGoresan()
   if (hapusanSaya) selesaiHapus()
@@ -2703,6 +2795,7 @@ function selesaiCoret() {
   gesturKetuk = null
   kuncianKu = null
   modeCoret = false
+  tutupTawaranIkuti()
   document.documentElement.classList.remove('mencoret')
   el('tombol-coret').classList.remove('aktif')
   el('alat-coret').classList.remove('tampil')
