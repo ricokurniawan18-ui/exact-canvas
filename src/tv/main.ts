@@ -1021,7 +1021,8 @@ async function mulai() {
 // cadangan: kembali setelah lewat batas → minta kunci sendiri, kalau
 // sambungannya sempat putus sebelum laporan "pergi" sampai.
 // Di dalam Exact Practice (embed) kanvas tidak mengawasi: ujiannya sendiri
-// yang diawasi Practice.
+// yang diawasi Practice. Tetapi papan itu melapor terlihat/tidaknya, supaya
+// server tidak mengunci kanvas anak yang sedang latihan di Practice.
 
 const BATAS_PERGI_MS = 30_000
 let proktorAktif = false
@@ -1040,7 +1041,10 @@ function laporFokus() {
     t: 'fokus',
     aktif: !tersembunyi && document.hasFocus(),
     tunggu: modeTunggu,
-    pergi: diawasi() && tersembunyi && !kePractice,
+    // Papan guru di dalam Practice (tertanam) juga melapor: selama tab
+    // Practice itu terlihat, server tahu murid masih di kelas dan tidak
+    // mengunci kanvasnya walau tab Canvas-nya sendiri ditinggal.
+    pergi: sebagaiMurid && proktorAktif && tersembunyi && !kePractice,
   })
 }
 
@@ -1055,8 +1059,10 @@ function catatPergiLokal() {
   if (sejak === null || !diawasi() || kunciKanvas) return
   const detik = Math.round((Date.now() - sejak) / 1000)
   if (Date.now() - sejak > BATAS_PERGI_MS) {
-    terapkanProktor(true, Date.now())
-    void api('/api/kelas/kunci', { method: 'POST', json: { murid: muridId, apa: 'canvas', kunci: true } }).catch(() => {})
+    // Server yang memutuskan: bisa jadi selama itu anak sedang latihan di
+    // Practice (papan guru di sana terlihat) — itu tidak dihitung pergi.
+    // Kalau memang dikunci, kabar proctor-nya datang lewat sambungan ini.
+    kirim({ t: 'kembali', lamaMs: Date.now() - sejak })
   } else if (detik >= 3) {
     tampilkanStatus(`You left the page for ${detik} s. More than ${BATAS_PERGI_MS / 1000} s locks your canvas.`)
   }

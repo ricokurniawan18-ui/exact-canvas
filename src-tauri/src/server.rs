@@ -1385,6 +1385,13 @@ async fn layani(soket: WebSocket, hub: Arc<Hub>, klien: Klien) {
                                 });
                                 continue;
                             }
+                            if jenis == "kembali" {
+                                if !murid.is_empty() {
+                                    let lama = v.get("lamaMs").and_then(|x| x.as_i64()).unwrap_or(0).clamp(0, 86_400_000);
+                                    tokio::spawn(kunci_sesudah_kembali(hub.clone(), id.clone(), murid.clone(), lama));
+                                }
+                                continue;
+                            }
                             if jenis == "fokus" {
                                 // `pergi`: HP murid yang diawasi melaporkan halamannya
                                 // tersembunyi (pindah aplikasi/tab, layar mati). Bukan
@@ -1404,9 +1411,10 @@ async fn layani(soket: WebSocket, hub: Arc<Hub>, klien: Klien) {
                                         if !pergi {
                                             me.pergi = None;
                                         } else if me.pergi.is_none() {
-                                            let kini = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                                            let kini = kini_ms();
                                             me.pergi = Some(kini);
                                             awasi = Some(kini);
+                                            catat_hadir(&murid, kini);
                                         }
                                     }
                                 }
@@ -1484,9 +1492,52 @@ async fn layani(soket: WebSocket, hub: Arc<Hub>, klien: Klien) {
     }
 
     if let Ok(mut k) = hub.klien.lock() {
+        if let Some(me) = k.iter().find(|x| x.id == id) {
+            if me.pergi.is_none() { catat_hadir(&me.murid, kini_ms()); }
+        }
         k.retain(|x| x.id != id);
     }
     siarkan_klien(&hub);
+}
+
+/// Kapan terakhir kali murid punya layar Canvas yang terlihat (ms), dicatat
+/// saat sebuah layarnya berpindah dari terlihat ke tersembunyi atau terputus.
+/// Murid bisa punya beberapa layar sekaligus: tab Canvas dan papan guru yang
+/// ditanam di Exact Practice. Selama salah satunya terlihat, ia tidak pergi.
+static HADIR: std::sync::LazyLock<Mutex<HashMap<String, i64>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn kini_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn catat_hadir(murid: &str, kapan: i64) {
+    if murid.is_empty() { return; }
+    if let Ok(mut h) = HADIR.lock() {
+        let t = h.entry(murid.to_string()).or_insert(0);
+        if kapan > *t { *t = kapan; }
+    }
+}
+
+fn hadir_terakhir(murid: &str) -> i64 {
+    HADIR.lock().ok().and_then(|h| h.get(murid).copied()).unwrap_or(0)
+}
+
+/// Ada layar lain milik murid ini (selain `kecuali`) yang sedang terlihat?
+fn hadir_di_layar_lain(k: &[Klien], murid: &str, kecuali: &str) -> bool {
+    k.iter().any(|x| x.murid == murid && x.id != kecuali && x.pergi.is_none())
+}
+
+/// HP murid kembali ke halaman sesudah `lama_ms` tersembunyi tanpa server
+/// sempat menerima laporan "pergi"-nya (cadangan di HP). Dikunci hanya kalau
+/// selama itu murid juga tidak terlihat di layar lain (mis. papan guru di
+/// Practice) — dulu HP mengunci dirinya sendiri walau anak sedang latihan.
+async fn kunci_sesudah_kembali(hub: Arc<Hub>, id: String, murid: String, lama_ms: i64) {
+    let kini = kini_ms();
+    let lain = hub.klien.lock().map(|k| hadir_di_layar_lain(&k, &murid, &id)).unwrap_or(true);
+    let acuan = (kini - lama_ms).max(hadir_terakhir(&murid));
+    if !lain && kini - acuan > crate::kelas::BATAS_PERGI_MS {
+        crate::kelas::kunci_otomatis(hub, murid, "canvas").await;
+    }
 }
 
 /// Murid yang diawasi melaporkan halamannya tersembunyi pada `sejak`. Kalau
@@ -1495,16 +1546,30 @@ async fn layani(soket: WebSocket, hub: Arc<Hub>, klien: Klien) {
 /// miliknya yang terbuka — kanvasnya dikunci. Server yang menghitung, jadi
 /// menutup tab atau mematikan HP tidak menghindarinya.
 async fn awasi_pergi(hub: Arc<Hub>, id: String, murid: String, sejak: i64) {
-    tokio::time::sleep(std::time::Duration::from_millis(crate::kelas::BATAS_PERGI_MS as u64)).await;
-    let masih_pergi = match hub.klien.lock() {
-        Ok(k) => match k.iter().find(|x| x.id == id) {
-            Some(me) => me.pergi == Some(sejak),
-            None => !k.iter().any(|x| x.murid == murid && x.pergi.is_none()),
-        },
-        Err(_) => false,
-    };
-    if masih_pergi {
+    // `acuan`: sejak kapan murid tidak terlihat di layar mana pun. Selama ia
+    // masih terlihat di layar lain (papan guru di Practice, tab lain), batas
+    // waktunya terus diundur — anak yang sedang latihan tidak dikunci.
+    let mut acuan = sejak;
+    loop {
+        let tunggu = (acuan + crate::kelas::BATAS_PERGI_MS - kini_ms()).max(0) as u64;
+        tokio::time::sleep(std::time::Duration::from_millis(tunggu)).await;
+        let kini = kini_ms();
+        let (masih_pergi, lain) = match hub.klien.lock() {
+            Ok(k) => (
+                match k.iter().find(|x| x.id == id) {
+                    Some(me) => me.pergi == Some(sejak),
+                    None => true,
+                },
+                hadir_di_layar_lain(&k, &murid, &id),
+            ),
+            Err(_) => (false, false),
+        };
+        if !masih_pergi { return; }
+        if lain { acuan = kini; continue; }
+        let terakhir = hadir_terakhir(&murid);
+        if terakhir > acuan { acuan = terakhir; continue; }
         crate::kelas::kunci_otomatis(hub, murid, "canvas").await;
+        return;
     }
 }
 
