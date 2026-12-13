@@ -72,6 +72,13 @@
         #bilah { overflow-x: auto; gap: 4px; padding: 8px 6px calc(8px + env(safe-area-inset-bottom)); }
         #bilah button { flex: 0 0 auto; padding: 8px 10px; font-size: 11px; white-space: nowrap; }
       }
+      #bilah #tombol-sembunyi-bilah { flex: 0 0 auto; padding: 6px 12px; font-size: 20px; }
+      #buka-bilah { position: absolute; right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom)); display: none; z-index: 6;
+        font: inherit; font-size: 18px; width: 46px; height: 40px; border-radius: 12px; border: 1px solid var(--line-strong); background: rgba(242, 240, 234, 0.94); color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+      .bilah-sembunyi #bilah.tampil { display: none; }
+      .bilah-sembunyi #bilah.tampil + #buka-bilah { display: block; }
+      .bilah-sembunyi #status-saya { bottom: calc(60px + env(safe-area-inset-bottom)); }
+      .bilah-sembunyi #alat-coret { max-height: calc(100% - 70px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
       #status-saya { position: absolute; left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); text-align: center; font-size: 14px; color: var(--ink-soft); pointer-events: none; }
       #status-saya b { color: var(--accent); }
 
@@ -151,19 +158,25 @@
       #kembali-pribadi { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 30; padding: 10px 16px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
       #bilah #tombol-kalkulator.aktif { background: var(--accent); border-color: var(--accent); }
       #bilah #tombol-coret.aktif { background: var(--accent); border-color: var(--accent); }
-      #alat-coret { position: absolute; left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top)); display: none; gap: 6px; align-items: center; padding: 8px;
-        border-radius: 14px; background: rgba(242, 240, 234, 0.94); border: 1px solid var(--line); backdrop-filter: blur(8px); overflow-x: auto; }
+      #alat-coret { position: absolute; left: calc(8px + env(safe-area-inset-left)); top: calc(8px + env(safe-area-inset-top)); width: 62px;
+        max-height: calc(100% - 96px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); display: none; flex-direction: column; gap: 5px; align-items: stretch; padding: 6px;
+        border-radius: 14px; background: rgba(242, 240, 234, 0.94); border: 1px solid var(--line); backdrop-filter: blur(8px); overflow-y: auto; overscroll-behavior: contain; z-index: 5; }
       #alat-coret.tampil { display: flex; }
-      #alat-coret button { font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); flex: 0 0 auto; }
+      #alat-coret button { font: inherit; font-size: 12px; line-height: 1.1; padding: 7px 2px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+        flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+      #alat-coret button small { font-size: 10px; color: var(--ink-soft); }
       #alat-coret button.aktif { outline: 2px solid var(--accent); outline-offset: 1px; }
-      #alat-coret button.utama { background: var(--accent); color: #fff; border-color: var(--accent); margin-left: auto; }
-      #alat-coret .warna { width: 30px; height: 30px; padding: 0; border-radius: 999px; }
+      #alat-coret button.utama { background: var(--accent); color: #fff; border-color: var(--accent); }
+      #alat-coret .warna { width: 30px; height: 30px; padding: 0; border-radius: 999px; align-self: center; }
       #alat-coret .warna[data-warna="ink"] { background: var(--ink); }
       #alat-coret .warna[data-warna="accent"] { background: var(--accent); }
       #alat-coret .warna[data-warna="down"] { background: var(--down); }
       #alat-coret .warna[data-warna="up"] { background: var(--up); }
       #alat-coret .warna[data-warna="accent-2"] { background: var(--accent-2); }
-      #alat-coret .sekat { width: 1px; height: 24px; background: var(--line-strong); flex: 0 0 auto; }
+      #alat-coret .sekat { height: 1px; width: 100%; background: var(--line-strong); flex: 0 0 auto; }
+      #alat-coret #coret-jari[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+      #alat-coret #coret-jari[aria-checked="true"] small { color: #fff; }
+      #alat-coret #coret-jari[aria-checked="false"] { opacity: 0.6; }
       #alat-coret #coret-hapus.aktif { background: var(--ink); color: var(--bg); border-color: var(--ink); outline: 0; }
       .hp.mencoret #aktif { cursor: crosshair; }
       .hp.mencoret.menghapus #aktif { cursor: cell; }
@@ -199,6 +212,7 @@
     <button id="kembali-pribadi" hidden>↩ Back to my canvas</button>
     <div id="status-saya"></div>
     <div id="bilah">
+      <button id="tombol-sembunyi-bilah" title="Hide the toolbar" aria-label="Hide the toolbar">⌄</button>
       <button id="tombol-tanya" class="utama">❓ Ask</button>
       <button id="tombol-tangan">✋ Raise hand</button>
       <button id="tombol-minta" title="Ask for practice questions or a printout">📝 Request</button>
@@ -216,10 +230,20 @@
       <button id="tombol-layar-penuh" title="Full screen" hidden>⛶</button>
       <button id="tombol-jalur" hidden></button>
     </div>
+    <!-- Bilah bawah bisa disembunyikan supaya kanvasnya lega; tombol kecil ini
+         memunculkannya lagi. -->
+    <button id="buka-bilah" title="Show the toolbar" aria-label="Show the toolbar">⌃</button>
     <!-- Foto ditempel langsung ke kanvas sendiri (tidak lewat antrian guru) —
          cuma untuk murid yang sedang diizinkan mencoret. -->
     <input id="berkas-sisip-foto" type="file" accept="image/*" multiple hidden />
+    <!-- Bilah menulis tegak di kiri layar; urutan utama pensil, penghapus,
+         undo — lalu sakelar "gambar dengan jari" (mati = hanya stylus). -->
     <div id="alat-coret">
+      <button id="coret-pen" class="aktif" aria-label="Pencil" title="Pencil">✏️<small>pencil</small></button>
+      <button id="coret-hapus" aria-label="Eraser: rub out your own strokes" title="Eraser">⌫<small>erase</small></button>
+      <button id="coret-undo" aria-label="Undo" title="Undo">↶<small>undo</small></button>
+      <button id="coret-jari" role="switch" aria-checked="true" aria-label="Draw with finger. Off: stylus only" title="Draw with finger — off means stylus only">✋<small>finger</small></button>
+      <span class="sekat"></span>
       <button data-warna="ink" class="warna aktif" aria-label="Black"></button>
       <button data-warna="accent" class="warna" aria-label="Orange"></button>
       <button data-warna="down" class="warna" aria-label="Red"></button>
@@ -230,13 +254,11 @@
       <button data-ukuran="5" class="ukuran aktif">med</button>
       <button data-ukuran="9" class="ukuran">thick</button>
       <span class="sekat"></span>
-      <button id="coret-bentuk" aria-label="Shapes: draw roughly and it snaps to a clean line, box or circle" title="Shapes">◇ shape</button>
-      <button id="coret-penggaris" aria-label="Ruler: draw along its edge for a straight line" title="Ruler">📏 ruler</button>
-      <button id="coret-busur" aria-label="Protractor: draw along the arc, or from the centre for an angle" title="Protractor">⌒ protractor</button>
-      <button id="coret-jangka" aria-label="Compass: start at the pencil tip to draw an arc around the pin" title="Compass">⊙ compass</button>
+      <button id="coret-bentuk" aria-label="Shapes: draw roughly and it snaps to a clean line, box or circle" title="Shapes">◇<small>shape</small></button>
+      <button id="coret-penggaris" aria-label="Ruler: draw along its edge for a straight line" title="Ruler">📏<small>ruler</small></button>
+      <button id="coret-busur" aria-label="Protractor: draw along the arc, or from the centre for an angle" title="Protractor">⌒<small>arc</small></button>
+      <button id="coret-jangka" aria-label="Compass: start at the pencil tip to draw an arc around the pin" title="Compass">⊙<small>compass</small></button>
       <span class="sekat"></span>
-      <button id="coret-hapus" aria-label="Eraser: rub out your own strokes" title="Eraser">⌫ erase</button>
-      <button id="coret-undo" aria-label="Undo">↶</button>
       <button id="coret-selesai" class="utama">Done</button>
     </div>
     <div id="tunggu">

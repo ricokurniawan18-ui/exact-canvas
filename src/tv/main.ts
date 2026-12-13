@@ -896,6 +896,7 @@ async function mulai() {
     pasangBilahMurid()
     pasangGestur()
     pasangCoret()
+    pasangSembunyiBilah()
     pasangLayarPenuh()
     void pasangJalur()
     // Masuk pertama hari ini: minta nilai ulangan terbaru & konfirmasi jadwal les.
@@ -2480,7 +2481,9 @@ function pasangGestur() {
     }
     // Mode coret: satu jari/pena menggambar; jari kedua membatalkan goresan
     // itu dan mengambil alih sebagai cubit/geser.
-    if (modeCoret && jari.size === 0 && !goresanSaya && !hapusanSaya) {
+    // Sakelar "gambar dengan jari" mati: jari hanya menggeser/mencubit,
+    // yang menggambar cuma stylus (dan mouse).
+    if (modeCoret && jari.size === 0 && !goresanSaya && !hapusanSaya && (gambarJari || e.pointerType !== 'touch')) {
       if (alatCoret === 'hapus') mulaiHapus(e)
       else mulaiGoresan(e)
       return
@@ -2601,6 +2604,8 @@ let warnaCoret = 'ink'
 let ukuranCoret = 5
 /** Pena menulis; penghapus membuang goresan saya yang tersentuh, utuh. */
 let alatCoret: 'pen' | 'hapus' = 'pen'
+/** Jari boleh menggambar? Mati = hanya stylus. Diingat per perangkat. */
+let gambarJari = localStorage.getItem('exact-gambar-jari') !== '0'
 /** Goresan yang sedang ditarik jari/pena saya; `layar` posisi terakhirnya di layar. */
 let goresanSaya: { c: Coretan; pointer: number; terkirim: number; layar: { x: number; y: number } } | null = null
 /** Sapuan penghapus yang sedang berjalan: goresan yang sudah terbuang di sapuan ini. */
@@ -2672,6 +2677,7 @@ function setInstrumenKu(jenis: JenisInstrumen | null) {
 function setAlatCoret(alat: 'pen' | 'hapus') {
   alatCoret = alat
   el('coret-hapus').classList.toggle('aktif', alat === 'hapus')
+  el('coret-pen').classList.toggle('aktif', alat === 'pen')
   document.documentElement.classList.toggle('menghapus', alat === 'hapus')
 }
 
@@ -3303,6 +3309,17 @@ function pasangLayarPenuh() {
   }
 }
 
+/** Bilah bawah bisa disembunyikan; diingat per perangkat. */
+function pasangSembunyiBilah() {
+  const atur = (sembunyi: boolean) => {
+    document.documentElement.classList.toggle('bilah-sembunyi', sembunyi)
+    try { localStorage.setItem('exact-bilah-sembunyi', sembunyi ? '1' : '0') } catch { /* penuh/privat */ }
+  }
+  atur(localStorage.getItem('exact-bilah-sembunyi') === '1')
+  el('tombol-sembunyi-bilah').onclick = () => atur(true)
+  el('buka-bilah').onclick = () => atur(false)
+}
+
 function pasangCoret() {
   el('tombol-coret').onclick = () => {
     if (modeCoret) selesaiCoret()
@@ -3322,6 +3339,16 @@ function pasangCoret() {
   el('coret-busur').onclick = () => setInstrumenKu(instrumenKu?.jenis === 'busur' ? null : 'busur')
   el('coret-jangka').onclick = () => setInstrumenKu(instrumenKu?.jenis === 'jangka' ? null : 'jangka')
   el('coret-hapus').onclick = () => setAlatCoret(alatCoret === 'hapus' ? 'pen' : 'hapus')
+  el('coret-pen').onclick = () => setAlatCoret('pen')
+  const tombolJari = el('coret-jari')
+  const tampilJari = () => tombolJari.setAttribute('aria-checked', String(gambarJari))
+  tampilJari()
+  tombolJari.onclick = () => {
+    gambarJari = !gambarJari
+    try { localStorage.setItem('exact-gambar-jari', gambarJari ? '1' : '0') } catch { /* penuh/privat */ }
+    tampilJari()
+    tampilkanStatus(gambarJari ? 'Finger drawing on.' : 'Stylus only — fingers move the canvas.', false)
+  }
   const alat = el('alat-coret')
   alat.querySelectorAll<HTMLButtonElement>('button.warna').forEach((b) => {
     b.onclick = () => {
